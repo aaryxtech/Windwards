@@ -1810,7 +1810,7 @@ export class WindwardEngine {
         }
       });
 
-      // 3. Cohesive Amalfi / Cinque Terre terraced coastal village built INTO the cliff slope
+      // 3. Cohesive Amalfi / Cinque Terre coastal village sitting directly on the green hillside
       if (isl.hasVillage) {
         const houseSpecs = [
           { t: 0.27, hw: 24, hh: 18, sink: 8, variant: 0 },
@@ -1818,29 +1818,17 @@ export class WindwardEngine {
           { t: 0.54, hw: 25, hh: 19, sink: 9, variant: 2 },
           { t: 0.66, hw: 21, hh: 16, sink: 8, variant: 3 },
         ];
-        // Build back-to-front slightly so upper terraces layer naturally
         for (const spec of houseSpecs) {
           const hx = isl.x + w * spec.t - (spec.hw * s) * 0.5;
-          // Evaluate lowest slope point across house footprint so it never floats on either edge!
           const yLeft = this.getIslandContourY(isl, spec.t - 0.05, baseY, h);
           const yMid = this.getIslandContourY(isl, spec.t, baseY, h);
           const yRight = this.getIslandContourY(isl, spec.t + 0.05, baseY, h);
           const groundY = Math.max(yLeft, yMid, yRight) + spec.sink * s;
-          this.drawMediterraneanHouse(
-            ctx,
-            hx,
-            groundY,
-            spec.hw * s,
-            spec.hh * s,
-            spec.variant,
-            pal,
-            s,
-            baseY + 8 * s
-          );
+          this.drawMediterraneanHouse(ctx, hx, groundY, spec.hw * s, spec.hh * s, spec.variant, pal, s);
         }
       }
 
-      // 4. Classic coastal stone lighthouse with keeper's cottage anchored deep into rock
+      // 4. Classic coastal stone lighthouse with keeper's cottage resting cleanly on the green ridge
       if (isl.hasLighthouse) {
         const t = 0.48;
         const lx = isl.x + w * t;
@@ -1848,28 +1836,8 @@ export class WindwardEngine {
         const lh = 56 * s;
         const lw = 14 * s;
 
-        // Wide stone plinth base anchored deeply into headland cliff
-        ctx.fillStyle = rgbCss(pal.stoneShade, 0.94);
-        ctx.beginPath();
-        ctx.moveTo(lx - 34 * s, ly + 18 * s);
-        ctx.lineTo(lx - 30 * s, ly - 1 * s);
-        ctx.lineTo(lx + 15 * s, ly - 1 * s);
-        ctx.lineTo(lx + 19 * s, ly + 18 * s);
-        ctx.closePath();
-        ctx.fill();
-
-        // Keeper's cottage firmly built beside the lighthouse on the shared stone terrace
-        this.drawMediterraneanHouse(
-          ctx,
-          lx - 26 * s,
-          ly + 2 * s,
-          20 * s,
-          14 * s,
-          1,
-          pal,
-          s,
-          ly + 18 * s
-        );
+        // Keeper's cottage resting right beside the lighthouse
+        this.drawMediterraneanHouse(ctx, lx - 26 * s, ly + 3 * s, 20 * s, 14 * s, 1, pal, s);
 
         // Tapered tower with sunlit/shaded split
         ctx.fillStyle = rgbCss(pal.villageWall);
@@ -2051,47 +2019,13 @@ export class WindwardEngine {
     hh: number,
     variant: number,
     pal: SkyPalette,
-    s: number,
-    cliffBottomY: number
+    s: number
   ): void {
     const sideW = hw * 0.42;
     const roofPeak = Math.max(8.5 * s, hh * 0.52);
     const totalLeft = x - sideW;
-    const totalWidth = hw + sideW;
-    const foundationH = Math.min(22 * s, Math.max(10 * s, cliffBottomY - y));
 
-    // 1. Deep stone retaining foundation built directly into the hillside slope (NEVER floats!)
-    ctx.fillStyle = rgbCss(pal.stoneShade, 0.96);
-    ctx.fillRect(totalLeft, y - 1 * s, totalWidth, foundationH);
-    ctx.fillStyle = 'rgba(18, 30, 42, 0.22)';
-    ctx.fillRect(totalLeft, y - 1 * s, sideW, foundationH);
-
-    // Subtle stone masonry courses on foundation
-    ctx.strokeStyle = rgbCss(pal.stoneMortar, 0.35);
-    ctx.lineWidth = 0.9 * s;
-    for (let ry = y + 3.5 * s; ry < y + foundationH - 2 * s; ry += 4 * s) {
-      ctx.beginPath();
-      ctx.moveTo(totalLeft, ry);
-      ctx.lineTo(totalLeft + totalWidth, ry);
-      ctx.stroke();
-    }
-
-    // Small arched stone vault recess on taller foundations (classic Amalfi/Positano look)
-    if (foundationH >= 13 * s && variant % 2 === 1) {
-      const archW = hw * 0.36;
-      const archH = Math.min(9 * s, foundationH - 4 * s);
-      const ax = x + hw * 0.32;
-      ctx.fillStyle = 'rgba(18, 28, 38, 0.38)';
-      ctx.beginPath();
-      ctx.roundRect(ax, y + 3 * s, archW, archH, [archW * 0.5, archW * 0.5, 0, 0]);
-      ctx.fill();
-    }
-
-    // Subtle stone terrace ledge coping along ground line
-    ctx.fillStyle = rgbCss(pal.stoneLit, 0.9);
-    ctx.fillRect(totalLeft - 1.5 * s, y - 1.5 * s, totalWidth + 3 * s, 2.5 * s);
-
-    // 2. Classic 3D pitched-gable house body: shaded side gable wall + sunlit main facade
+    // 1. Classic 3D pitched-gable house body: shaded side gable wall + sunlit main facade
     const leftWallX = totalLeft;
     const midWallX = x;
     const rightWallX = x + hw;
@@ -2277,26 +2211,87 @@ export class WindwardEngine {
   }
 
   private drawBackSea(ctx: CanvasRenderingContext2D, pal: SkyPalette): void {
-    const seaH = this.h - this.seaY + 30;
-    const grad = ctx.createLinearGradient(0, this.seaY - 6, 0, this.h + 24);
-    grad.addColorStop(0, rgbCss(pal.seaHighlight));
-    grad.addColorStop(0.28, rgbCss(pal.seaMid));
-    grad.addColorStop(1, rgbCss(pal.seaDeep));
+    const s = this.scale;
+    const seaH = this.h - this.seaY + 34;
+
+    // 1. Multi-stop realistic ocean depth gradient (horizon sky reflection -> aquamarine -> deep sapphire)
+    const grad = ctx.createLinearGradient(0, this.seaY - 6, 0, this.h + 28);
+    grad.addColorStop(0, rgbCss(pal.skyBottom, 0.72));
+    grad.addColorStop(0.08, rgbCss(pal.seaHighlight));
+    grad.addColorStop(0.32, rgbCss(pal.seaMid));
+    grad.addColorStop(0.75, rgbCss(pal.seaDeep));
+    grad.addColorStop(1, 'rgba(6, 20, 34, 0.96)');
     ctx.fillStyle = grad;
     ctx.fillRect(-24, this.seaY - 6, this.w + 48, seaH);
 
-    // Sparkling sun/moon shimmer column on the water
+    // 2. Soft horizon haze band seamlessly blending distant sky into water
+    const hGlow = ctx.createLinearGradient(0, this.seaY - 4, 0, this.seaY + 26 * s);
+    hGlow.addColorStop(0, rgbCss(pal.sunHalo, 0.34));
+    hGlow.addColorStop(0.5, rgbCss(pal.seaHighlight, 0.22));
+    hGlow.addColorStop(1, rgbCss(pal.seaMid, 0));
+    ctx.fillStyle = hGlow;
+    ctx.fillRect(-24, this.seaY - 4, this.w + 48, 30 * s);
+
+    // 3. Perspective-scaled distant wave facet bands (troughs & lit slopes)
+    ctx.save();
+    for (let row = 0; row < 12; row++) {
+      const p = row / 11;
+      const depth = p * p; // perspective compression near horizon
+      const ry = this.seaY + 3 * s + depth * (seaH * 0.56);
+      const bandH = (1.1 + depth * 5.2) * s;
+      const speed = 0.012 + depth * 0.045;
+      const offset = (this.worldScroll * speed + this.elapsed * (10 + depth * 28)) % (160 * s);
+
+      for (let x = -offset - 80 * s; x < this.w + 120 * s; x += (56 + depth * 72) * s) {
+        const waveVal = Math.sin(x * (0.04 - depth * 0.022) + row * 1.9 + this.elapsed * 1.5);
+        const wLen = (24 + depth * 64 + waveVal * 10) * s;
+        if (waveVal > 0.15) {
+          // Sunlit back-slope sheen
+          ctx.fillStyle = rgbCss(pal.seaHighlight, 0.12 + (1 - p) * 0.08);
+          ctx.beginPath();
+          ctx.ellipse(x, ry, wLen * 0.5, bandH * 0.42, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (waveVal < -0.25) {
+          // Darker cool trough shadow
+          ctx.fillStyle = `rgba(6, 22, 38, ${(0.1 + depth * 0.14).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(x, ry + bandH * 0.35, wLen * 0.55, bandH * 0.45, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+
+    // 4. Authentic shimmering sun/moon glitter path fanning out in perspective
     const sunX = this.w * 0.78;
     ctx.save();
-    for (let i = 0; i < 9; i++) {
-      const y = this.seaY + (i * 11 + 4) * this.scale;
+    for (let i = 0; i < 38; i++) {
+      const t = i / 37;
+      const depth = t * t;
+      const y = this.seaY + 2 * s + depth * Math.min(seaH * 0.85, 118 * s);
       if (y > this.h) break;
-      const spread = (32 + i * 16 + Math.sin(this.elapsed * 2.2 + i * 1.4) * 14) * this.scale;
-      const alpha = (0.34 - i * 0.032) * (0.75 + 0.25 * Math.sin(this.elapsed * 3 + i));
-      ctx.fillStyle = rgbCss(pal.sunCore, Math.max(0.04, alpha));
+      const fanWidth = (28 + depth * 220) * s;
+      const wavePhase = this.elapsed * (2.6 + (i % 5) * 0.6) + i * 2.37;
+      const sx = sunX + Math.sin(i * 4.13 + this.elapsed * 0.7) * fanWidth * 0.48;
+      const shimmer = 0.5 + 0.5 * Math.sin(wavePhase);
+      if (shimmer < 0.22) continue;
+
+      const glintW = (8 + depth * 42) * shimmer * s;
+      const glintH = (1.1 + depth * 2.4) * s;
+      const alpha = (0.12 + shimmer * 0.58) * (1 - t * 0.55);
+
+      ctx.fillStyle = rgbCss(pal.sunCore, alpha);
       ctx.beginPath();
-      ctx.roundRect(sunX - spread * 0.5, y, spread, 3 * this.scale, 2);
+      ctx.ellipse(sx, y, glintW * 0.5, glintH * 0.5, 0, 0, Math.PI * 2);
       ctx.fill();
+
+      // Tiny crisp diamond glint on brightest ripples
+      if (shimmer > 0.86 && i % 2 === 0) {
+        ctx.fillStyle = `rgba(255, 255, 248, ${(alpha * 0.9).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, y, 1.3 * s + depth * 1.1 * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   }
@@ -2899,71 +2894,251 @@ export class WindwardEngine {
 
   private drawFrontSea(ctx: CanvasRenderingContext2D, pal: SkyPalette): void {
     const s = this.scale;
-    // Soft vertical column reflections rippling in the sea
+    const seaH = this.h - this.seaY + 30;
+
+    // 1. Rippling sliced reflections of aqueduct columns across the water surface
     ctx.save();
     ctx.beginPath();
-    ctx.rect(-20, this.seaY, this.w + 40, this.h - this.seaY + 24);
+    ctx.rect(-20, this.seaY, this.w + 40, seaH);
     ctx.clip();
+
+    const sliceH = 3.5 * s;
     for (const obs of this.obstacles) {
-      ctx.fillStyle = rgbCss(pal.stoneShade, 0.2);
-      ctx.fillRect(obs.x, this.seaY + 2 * s, obs.width, 55 * s);
+      if (obs.x + obs.width < -40 || obs.x > this.w + 40) continue;
+      const maxRefl = Math.min(seaH, 68 * s);
+      for (let ry = 2 * s; ry < maxRefl; ry += sliceH) {
+        const depthT = ry / maxRefl;
+        const wobble =
+          Math.sin(ry * 0.24 + this.elapsed * 3.8 + obs.id) * (2.5 + depthT * 7) * s +
+          Math.cos(ry * 0.13 - this.elapsed * 2.1) * 2 * s;
+        const alpha = (1 - depthT) * 0.24;
+        ctx.fillStyle = rgbCss(pal.stoneLit, alpha);
+        ctx.fillRect(obs.x + wobble, this.seaY + ry, obs.width * 0.62, sliceH * 0.85);
+        ctx.fillStyle = rgbCss(pal.stoneMortar, alpha * 0.9);
+        ctx.fillRect(obs.x + obs.width * 0.62 + wobble, this.seaY + ry, obs.width * 0.38, sliceH * 0.85);
+      }
     }
     ctx.restore();
 
-    // Mid rolling wave swell with foam lip
-    this.drawWaveBand(ctx, this.seaY + 6 * s, 5.5 * s, 0.016, 1.3, rgbCss(pal.seaMid, 0.94), rgbCss(pal.foam, 0.65));
+    // 2. Five overlapping surging ocean swells + breaking curling wave crests
+    const waveMult = this.mode === 'breeze' ? 0.88 : 1.15;
+    this.drawOceanSwell(ctx, this.seaY + 4 * s, 5.2 * s * waveMult, 0.018, 1.05, pal, 0.32, 0.55);
+    this.drawOceanSwell(ctx, this.seaY + 14 * s, 7.6 * s * waveMult, 0.0145, 1.38, pal, 0.5, 0.68);
+    this.drawBreakingWaveRow(ctx, this.seaY + 16 * s, 260 * s, 18 * s * waveMult, 0.72, 0.55, pal, 0.62);
 
-    // Closer foreground deep swell
-    this.drawWaveBand(ctx, this.seaY + 24 * s, 7.5 * s, 0.012, 1.85, rgbCss(pal.seaDeep, 0.98), rgbCss(pal.foam, 0.8));
+    this.drawOceanSwell(ctx, this.seaY + 28 * s, 9.8 * s * waveMult, 0.0112, 1.72, pal, 0.7, 0.78);
+    this.drawBreakingWaveRow(ctx, this.seaY + 34 * s, 320 * s, 23 * s * waveMult, 1.02, 0.78, pal, 0.84);
 
-    // Crisp sunlight sparkles on foreground wave crests
+    this.drawOceanSwell(ctx, this.seaY + 46 * s, 11.8 * s * waveMult, 0.0086, 2.08, pal, 0.88, 0.86);
+    this.drawOceanSwell(ctx, this.seaY + 68 * s, 13.5 * s * waveMult, 0.0068, 2.45, pal, 0.98, 0.92);
+
+    // 3. Soft dancing subsurface light caustics, whitewash lace & drifting sea-spray mist
     ctx.save();
-    ctx.fillStyle = rgbCss(pal.foam, 0.45);
-    const sparkleStep = 140 * s;
-    const offset = (this.worldScroll * 0.72) % sparkleStep;
-    for (let x = -offset; x < this.w + sparkleStep; x += sparkleStep) {
-      const y = this.seaY + 38 * s + Math.sin(x * 0.02 + this.elapsed * 2) * 5 * s;
+    for (let i = 0; i < 18; i++) {
+      const layerT = (i % 3) / 2;
+      const baseSpeed = 0.5 + layerT * 0.72;
+      const span = this.w + 200 * s;
+      const fx =
+        ((i * 157 * s - this.worldScroll * baseSpeed - this.elapsed * (18 + layerT * 28)) % span + span) % span -
+        100 * s;
+      const fy =
+        this.seaY + (10 + i * 4.6) * s + Math.sin(fx * 0.02 + this.elapsed * 2.3 + i) * (4 + layerT * 3.5) * s;
+      if (fy > this.h - 2) continue;
+      const wLen = (24 + (i % 4) * 16 + layerT * 22) * s;
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 2.6 + i * 1.7);
+
+      // Subtle translucent cyan subsurface glint beneath wave face
+      ctx.fillStyle = rgbCss(pal.seaHighlight, 0.16 * pulse);
       ctx.beginPath();
-      ctx.roundRect(x, y, 22 * s, 2.5 * s, 2);
+      ctx.ellipse(fx, fy + 2.8 * s, wLen * 0.6, 3.6 * s, 0, 0, Math.PI * 2);
       ctx.fill();
+
+      // Delicate lacy foam filament stretching behind crest
+      ctx.fillStyle = rgbCss(pal.foam, (0.28 + layerT * 0.34) * (0.62 + 0.38 * pulse));
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, wLen * 0.48, (1.1 + layerT * 1.1) * s, -0.02, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Soft sea-spray mist hovering faintly right above the active breaking wave line
+    const sprayGrad = ctx.createLinearGradient(0, this.seaY - 12 * s, 0, this.seaY + 26 * s);
+    sprayGrad.addColorStop(0, rgbCss(pal.foam, 0));
+    sprayGrad.addColorStop(0.55, rgbCss(pal.foam, 0.08));
+    sprayGrad.addColorStop(1, rgbCss(pal.foam, 0));
+    ctx.fillStyle = sprayGrad;
+    ctx.fillRect(-16, this.seaY - 12 * s, this.w + 32, 38 * s);
+    ctx.restore();
+  }
+
+  private drawBreakingWaveRow(
+    ctx: CanvasRenderingContext2D,
+    baseY: number,
+    spacing: number,
+    maxHeight: number,
+    speedFactor: number,
+    depth: number,
+    pal: SkyPalette,
+    foamAlpha: number
+  ): void {
+    const s = this.scale;
+    const scroll = this.worldScroll * (0.36 + speedFactor * 0.34) + this.elapsed * (34 + speedFactor * 42);
+    const startIdx = Math.floor(scroll / spacing) - 1;
+    const endIdx = Math.ceil((scroll + this.w + spacing) / spacing) + 1;
+
+    ctx.save();
+    for (let i = startIdx; i < endIdx; i++) {
+      const jitter = Math.sin(i * 4.71) * spacing * 0.16;
+      const wx = i * spacing - scroll + jitter;
+      if (wx < -120 * s || wx > this.w + 120 * s) continue;
+
+      // Smooth breathing surge lifecycle so waves rise, curl forward, break, and subside
+      const surge = 0.55 + 0.45 * Math.sin(this.elapsed * 1.65 + i * 2.13);
+      const waveH = maxHeight * (0.62 + surge * 0.52);
+      const waveW = (46 + surge * 38) * s;
+      const curlTopY = baseY - waveH;
+
+      // 1. Translucent backlit turquoise leaning wave body (curling left into the flight wind!)
+      const curlGrad = ctx.createLinearGradient(wx, curlTopY, wx, baseY + 14 * s);
+      curlGrad.addColorStop(0, rgbCss(pal.seaHighlight, 0.72 * (0.7 + depth * 0.3)));
+      curlGrad.addColorStop(0.45, rgbCss(pal.seaMid, 0.85 * (0.68 + depth * 0.32)));
+      curlGrad.addColorStop(1, rgbCss(pal.seaDeep, 0.92));
+
+      ctx.fillStyle = curlGrad;
+      ctx.beginPath();
+      ctx.moveTo(wx - waveW * 0.62, baseY + 10 * s);
+      // Steep concave curling front barrel face
+      ctx.bezierCurveTo(
+        wx - waveW * 0.12,
+        baseY - waveH * 0.12,
+        wx - waveW * 0.24,
+        curlTopY + waveH * 0.16,
+        wx - waveW * 0.14,
+        curlTopY
+      );
+      // Rounded leaning crest tumbling back into broad slope
+      ctx.bezierCurveTo(
+        wx + waveW * 0.22,
+        curlTopY - waveH * 0.12,
+        wx + waveW * 0.58,
+        baseY - waveH * 0.36,
+        wx + waveW * 0.88,
+        baseY + 10 * s
+      );
+      ctx.closePath();
+      ctx.fill();
+
+      // 2. Luminous sunlit sea-glass inner curl highlight (gives genuine translucent water feel!)
+      ctx.fillStyle = rgbCss(pal.sunCore, 0.18 * surge);
+      ctx.beginPath();
+      ctx.ellipse(wx - waveW * 0.02, curlTopY + waveH * 0.28, waveW * 0.2, waveH * 0.18, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3. Tumbling frothy white crest lip rolling off the wave peak
+      const lipX = wx - waveW * 0.13;
+      const lipY = curlTopY + 1.5 * s;
+      ctx.fillStyle = rgbCss(pal.foam, Math.min(0.94, foamAlpha * (0.72 + surge * 0.35)));
+      ctx.beginPath();
+      ctx.ellipse(lipX, lipY, (11 + surge * 10) * s, (3.2 + surge * 2.2) * s, -0.28, 0, Math.PI * 2);
+      ctx.ellipse(lipX - 10 * s, lipY + 3.2 * s, (7 + surge * 6) * s, (2.4 + surge * 1.4) * s, -0.45, 0, Math.PI * 2);
+      ctx.ellipse(lipX + 12 * s, lipY + 1.2 * s, (8 + surge * 5) * s, (2.2 + surge * 1.1) * s, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 4. Crisp airborne sea-spray droplets kicked off the breaking crest
+      for (let d = 0; d < 5; d++) {
+        const dtPhase = (this.elapsed * 2.4 + i * 1.7 + d * 0.85) % 1;
+        const dx = lipX + (d * 5.5 - 12) * s + dtPhase * 18 * s;
+        const dy = lipY - Math.sin(dtPhase * Math.PI) * (7 + (d % 3) * 5) * s * surge;
+        const dr = (1.1 + (1 - dtPhase) * 1.8) * s;
+        ctx.fillStyle = rgbCss(pal.foam, (1 - dtPhase) * 0.78 * surge);
+        ctx.beginPath();
+        ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   }
 
-  private drawWaveBand(
+  private sampleSwellY(x: number, baseY: number, amp: number, freq: number, phase: number): number {
+    // Trochoidal ocean wave profile: sharper sunlit peaks, broad smooth troughs
+    const w1 = (1 + Math.sin(x * freq + phase)) * 0.5;
+    const w2 = (1 + Math.cos(x * freq * 1.75 - phase * 0.72)) * 0.5;
+    const w3 = Math.sin(x * freq * 0.52 + phase * 0.45);
+    const peaked = Math.pow(w1, 1.7) * 0.72 + Math.pow(w2, 1.55) * 0.28;
+    return baseY - (peaked - 0.34) * amp * 2 + w3 * (amp * 0.24);
+  }
+
+  private drawOceanSwell(
     ctx: CanvasRenderingContext2D,
     baseY: number,
     amp: number,
     freq: number,
     speedFactor: number,
-    fillColor: string,
-    foamColor: string
+    pal: SkyPalette,
+    depth: number,
+    foamStrength: number
   ): void {
-    const phase = this.worldScroll * speedFactor * 0.009 + this.elapsed * speedFactor * 0.7;
-    const step = 20;
+    const s = this.scale;
+    const phase = this.worldScroll * speedFactor * 0.0085 + this.elapsed * speedFactor * 0.84;
+    const step = 14;
+
+    const pts: { x: number; y: number }[] = [];
+    for (let x = -24; x <= this.w + step + 24; x += step) {
+      pts.push({ x, y: this.sampleSwellY(x, baseY, amp, freq, phase) });
+    }
 
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(-24, this.h + 30);
-    for (let x = -24; x <= this.w + step + 24; x += step) {
-      const y = baseY + Math.sin(x * freq + phase) * amp + Math.cos(x * freq * 0.6 - phase * 0.7) * (amp * 0.45);
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(this.w + 48, this.h + 30);
+    ctx.moveTo(-24, this.h + 36);
+    for (const p of pts) ctx.lineTo(p.x, p.y);
+    ctx.lineTo(this.w + 48, this.h + 36);
     ctx.closePath();
-    ctx.fillStyle = fillColor;
+
+    // Realistic depth-layered water body gradient (subsurface backlit crest -> deep oceanic blue)
+    const bodyGrad = ctx.createLinearGradient(0, baseY - amp * 1.4, 0, Math.min(this.h + 24, baseY + 62 * s));
+    const crestAlpha = 0.48 + depth * 0.5;
+    bodyGrad.addColorStop(0, rgbCss(pal.seaHighlight, crestAlpha * 0.92));
+    bodyGrad.addColorStop(0.22, rgbCss(pal.seaMid, Math.min(1, crestAlpha + 0.14)));
+    bodyGrad.addColorStop(0.7, rgbCss(pal.seaDeep, Math.min(1, 0.74 + depth * 0.26)));
+    bodyGrad.addColorStop(1, 'rgba(6, 18, 30, 0.97)');
+    ctx.fillStyle = bodyGrad;
     ctx.fill();
 
-    // Soft sea-foam crest highlight stroke
-    ctx.strokeStyle = foamColor;
-    ctx.lineWidth = 3 * this.scale;
+    // Translucent sunlit subsurface-scattering glow just underneath peaked crests
+    ctx.strokeStyle = rgbCss(pal.seaHighlight, 0.3 * (1 - depth * 0.18));
+    ctx.lineWidth = (5 + depth * 3.8) * s;
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    for (let x = -24; x <= this.w + step + 24; x += step) {
-      const y = baseY + Math.sin(x * freq + phase) * amp + Math.cos(x * freq * 0.6 - phase * 0.7) * (amp * 0.45);
-      if (x === -24) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
+    pts.forEach((p, idx) => {
+      const gy = p.y + (2.5 + depth * 1.5) * s;
+      if (idx === 0) ctx.moveTo(p.x, gy);
+      else ctx.lineTo(p.x, gy);
+    });
     ctx.stroke();
+
+    // Broken lacy sea-foam ribbons clinging naturally to the highest wave peaks
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i];
+      const crestRatio = clamp((baseY - p.y + amp * 0.18) / (amp * 1.1), 0, 1);
+      if (crestRatio < 0.2) continue;
+
+      const foamAlpha = (crestRatio - 0.16) * foamStrength;
+      ctx.strokeStyle = rgbCss(pal.foam, Math.min(0.92, foamAlpha));
+      ctx.lineWidth = (1.1 + crestRatio * 2.8) * s;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[i - 1].x, pts[i - 1].y + 0.4 * s);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+
+      // Frothy trailing whitecap lace right behind crest peaks
+      if (crestRatio > 0.52 && i % 2 === 0) {
+        ctx.fillStyle = rgbCss(pal.foam, Math.min(0.76, foamAlpha * 0.85));
+        ctx.beginPath();
+        ctx.ellipse(p.x - 5 * s, p.y + 3.6 * s, 6.8 * crestRatio * s, 1.8 * s, -0.06, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     ctx.restore();
   }
 
