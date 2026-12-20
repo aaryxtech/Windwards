@@ -67,3 +67,18 @@
     opacity: 0.68;
   }
 }
+
+.splash-caret {
+  animation: splashCaretBlink 0.72s steps(2, start) infinite;
+}
+
+@keyframes splashCaretBlink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { MedalBadge } from './components/MedalBadge';
+import { SplashScreen } from './components/SplashScreen';
 import { TitleLockup } from './components/TitleLockup';
 import { WindwardEngine } from './game/engine';
 import { DifficultyMode, HudSnapshot } from './game/types';
@@ -26,18 +27,32 @@ export default function App() {
   const engineRef = useRef<WindwardEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [scorePopKey, setScorePopKey] = useState(0);
+  const [loadProgress, setLoadProgress] = useState(0.08);
+  const [assetsReady, setAssetsReady] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
   const prevScoreRef = useRef(0);
+
+  const handleSplashDone = useCallback(() => {
+    setShowSplash(false);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const engine = new WindwardEngine(canvas, (snapshot) => {
-      if (snapshot.score > prevScoreRef.current && snapshot.phase === 'PLAYING') {
-        setScorePopKey((k) => k + 1);
+    const engine = new WindwardEngine(
+      canvas,
+      (snapshot) => {
+        if (snapshot.score > prevScoreRef.current && snapshot.phase === 'PLAYING') {
+          setScorePopKey((k) => k + 1);
+        }
+        prevScoreRef.current = snapshot.score;
+        setHud(snapshot);
+      },
+      (progress, ready) => {
+        setLoadProgress(progress);
+        if (ready) setAssetsReady(true);
       }
-      prevScoreRef.current = snapshot.score;
-      setHud(snapshot);
-    });
+    );
     engineRef.current = engine;
     return () => {
       engine.dispose();
@@ -350,6 +365,15 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Sleek Typewriter Splash Intro — holds until all 4K scene assets finish decoding & baking */}
+      {showSplash && (
+        <SplashScreen
+          progress={loadProgress}
+          assetsReady={assetsReady}
+          onDone={handleSplashDone}
+        />
       )}
     </div>
   );
