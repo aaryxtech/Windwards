@@ -63,7 +63,7 @@ export default function App() {
   return (
     <div
       ref={mountRef}
-      className="relative w-screen h-screen overflow-hidden select-none"
+      className="fixed inset-0 h-[100dvh] w-full overflow-hidden select-none"
     >
       {/* Isolated 60fps Canvas Viewport */}
       <canvas
@@ -73,7 +73,7 @@ export default function App() {
       />
 
       {/* Perimeter Top Controls — No backdrop-filter over canvas */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between px-4 pt-4 sm:px-6 sm:pt-5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-5">
         {/* Top-Left: Quiet unboxed stats during active play */}
         <div className="flex flex-col gap-0.5 min-w-[96px]">
           {isActiveRun && (
@@ -147,12 +147,12 @@ export default function App() {
 
       {/* TITLE SCREEN — Staged directly over live sunlit coastal autopilot world */}
       {hud.phase === 'TITLE' && (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-between py-8 px-6 sm:py-11">
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-between px-6 pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:py-11">
           {/* Top spacer so Windward stays visually balanced in true center */}
-          <div className="h-6 sm:h-10" aria-hidden="true" />
+          <div className="h-4 sm:h-10 shrink-0" aria-hidden="true" />
 
           {/* Centered Title Lockup */}
-          <div className="flex flex-1 flex-col items-center justify-center overlay-enter">
+          <div className="flex flex-1 min-h-0 flex-col items-center justify-center overlay-enter">
             <TitleLockup isLight={hud.isNightUi} />
 
             {/* Subtle unboxed best record when returning */}
@@ -172,7 +172,7 @@ export default function App() {
           </div>
 
           {/* Bottom Controls Group: Play CTA + Classic/Breeze selector */}
-          <div className="pointer-events-auto flex flex-col items-center gap-3.5 pb-1">
+          <div className="pointer-events-auto shrink-0 flex flex-col items-center gap-2.5 sm:gap-3.5 pb-0.5 sm:pb-1">
             <button
               type="button"
               onClick={handlePlay}
@@ -184,7 +184,7 @@ export default function App() {
 
             {/* Quiet typographic pace toggle (Classic / Breeze) over the sea */}
             <div
-              className="flex items-center gap-5 text-sm font-semibold"
+              className="flex items-center gap-6 text-[15px] sm:text-sm font-semibold"
               role="radiogroup"
               aria-label="Flight pace"
             >
@@ -197,13 +197,13 @@ export default function App() {
                     role="radio"
                     aria-checked={active}
                     onClick={() => handleModeSelect(m)}
-                    className={`pb-0.5 transition-all duration-150 cursor-pointer whitespace-nowrap border-b-2 ${
+                    className={`px-1 py-1 transition-all duration-150 cursor-pointer whitespace-nowrap border-b-2 ${
                       active
                         ? 'text-[#FFFBF2] border-[#FFE08A]'
-                        : 'text-[#FFFBF2]/72 border-transparent hover:text-[#FFFBF2]'
+                        : 'text-[#FFFBF2]/78 border-transparent hover:text-[#FFFBF2]'
                     }`}
                     style={{
-                      textShadow: '0 1px 6px rgba(8, 22, 34, 0.62)',
+                      textShadow: '0 2px 8px rgba(8, 22, 34, 0.78)',
                     }}
                   >
                     {m === 'classic' ? 'Classic' : 'Breeze'}
