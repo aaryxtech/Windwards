@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import splashBg from '../assets/images/splash_coastal_4k_1797808283969.jpg';
+import classicSkyBg from '../assets/images/coastal_seamless_classic_loop.jpg';
+import breezeSkyBg from '../assets/images/coastal_seamless_breeze_loop.jpg';
 
 interface SplashScreenProps {
   /** Real 0..1 asset loading progress from the game engine */
@@ -16,11 +17,20 @@ const HOLD_AFTER_TYPE_MS = 380;
 const FADE_OUT_MS = 560;
 const MAX_WAIT_MS = 6000;
 
+function readInitialSplashBg(): string {
+  try {
+    return window.localStorage.getItem('windward_mode_v1') === 'breeze' ? breezeSkyBg : classicSkyBg;
+  } catch {
+    return classicSkyBg;
+  }
+}
+
 export function SplashScreen({ progress, assetsReady, onDone }: SplashScreenProps) {
   const [typedCount, setTypedCount] = useState(0);
   const [typingDone, setTypingDone] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [splashBg] = useState<string>(readInitialSplashBg);
 
   // Typewriter reveal for "Windward"
   useEffect(() => {
@@ -65,7 +75,7 @@ export function SplashScreen({ progress, assetsReady, onDone }: SplashScreenProp
       aria-label="Loading Windward"
       role="status"
     >
-      {/* Full-bleed 4K golden coastal sunrise backdrop */}
+      {/* Full-bleed continuous coastal backdrop matching the active game world */}
       <img
         src={splashBg}
         alt=""
@@ -73,7 +83,7 @@ export function SplashScreen({ progress, assetsReady, onDone }: SplashScreenProp
         referrerPolicy="no-referrer"
         decoding="sync"
         fetchPriority="high"
-        className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-center"
+        className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-[50%_76%]"
       />
 
       {/* Soft cinematic scrim so the 4K seascape shines while the title stays crisp */}

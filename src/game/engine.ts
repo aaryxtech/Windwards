@@ -21,8 +21,8 @@ import {
   SkyPalette,
   Star,
 } from './types';
-import classicSkyUrl from '../assets/images/coastal_sky_classic_1797803794533.jpg';
-import breezeSkyUrl from '../assets/images/coastal_sky_breeze_1797803795165.jpg';
+import classicSkyUrl from '../assets/images/coastal_seamless_classic_loop.jpg';
+import breezeSkyUrl from '../assets/images/coastal_seamless_breeze_loop.jpg';
 import limestoneUrl from '../assets/images/limestone_column_tex_1797803794157.jpg';
 import kingfisherUpUrl from '../assets/images/kingfisher_up_1797804301202.jpg';
 import kingfisherMidUrl from '../assets/images/kingfisher_mid_1797804329547.jpg';
@@ -138,25 +138,26 @@ export class WindwardEngine {
   private lastHudKey = '';
   private disposed = false;
 
-  // Photorealistic 4K coastal assets & pre-baked seamless mirrored offscreen canvases (zero runtime decode/flicker)
+  // Photorealistic coastal assets & pre-baked seamless strips (kept <=2048px wide for universal GPU fast-path)
   private classicSkyImg: HTMLImageElement | null = null;
   private breezeSkyImg: HTMLImageElement | null = null;
-  private sunsetSkyImg: HTMLImageElement | null = null;
-  private nightSkyImg: HTMLImageElement | null = null;
   private limestoneImg: HTMLImageElement | null = null;
-  private oceanImg: HTMLImageElement | null = null;
   private classicSkyStrip: HTMLCanvasElement | null = null;
   private breezeSkyStrip: HTMLCanvasElement | null = null;
-  private sunsetSkyStrip: HTMLCanvasElement | null = null;
-  private nightSkyStrip: HTMLCanvasElement | null = null;
-  private oceanStrip: HTMLCanvasElement | null = null;
-  // Chroma-keyed transparent 4K Kingfisher animation frames (0: UP, 1: MID/GLIDE, 2: DOWN)
+  private limestoneTile: HTMLCanvasElement | null = null;
+  private vignetteCanvas: HTMLCanvasElement | null = null;
+  private glowDayCanvas: HTMLCanvasElement | null = null;
+  private glowSunsetCanvas: HTMLCanvasElement | null = null;
+  private glowNightCanvas: HTMLCanvasElement | null = null;
+  // Chroma-keyed transparent Kingfisher animation frames (0: UP, 1: MID/GLIDE, 2: DOWN)
   private kingfisherFrames: (HTMLCanvasElement | null)[] = [null, null, null];
-  private repeatXPatterns = new WeakMap<CanvasImageSource, CanvasPattern>();
+  private loadErrors = new Set<string>();
   private deferredTimers: number[] = [];
   private bakeQueue: (() => void)[] = [];
   private bakeScheduled = false;
   private modeBlend = 0; // 0 = classic, 1 = breeze
+  private splashActive = true;
+  private primedUnderSplash = false;
 
   private lastLoadReady = false;
   private lastLoadProgress = 0;
@@ -197,8 +198,11 @@ export class WindwardEngine {
     this.currentPalette = getPaletteAtProgress(0, this.mode);
     this.bird = this.createBirdState();
 
-    this.loadPhotoAssets();
+    this.glowDayCanvas = this.createTintedGlowSprite('255, 252, 245');
+    this.glowSunsetCanvas = this.createTintedGlowSprite('255, 174, 118');
+    this.glowNightCanvas = this.createTintedGlowSprite('142, 168, 214');
     this.resize();
+    this.loadPhotoAssets();
     this.initScenery();
     this.seedInitialTitleObstacles();
     this.emitHud(true);
@@ -208,17 +212,68 @@ export class WindwardEngine {
     this.loop(this.lastTs);
   }
 
-  private getRepeatXPattern(
-    ctx: CanvasRenderingContext2D,
-    source: HTMLCanvasElement | HTMLImageElement
-  ): CanvasPattern | null {
-    const cached = this.repeatXPatterns.get(source);
-    if (cached) return cached;
-    const pat = ctx.createPattern(source, 'repeat-x');
-    if (pat) {
-      this.repeatXPatterns.set(source, pat);
+  public setSplashActive(active: boolean): void {
+    this.splashActive = active;
+    if (!active) {
+      this.lastTs = performance.now();
     }
-    return pat;
+  }
+
+  private createTintedGlowSprite(rgb: string): HTMLCanvasElement {
+    const size = 64;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const gctx = c.getContext('2d');
+    if (!gctx) return c;
+    const half = size * 0.5;
+    const grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, `rgba(${rgb}, 1)`);
+    grad.addColorStop(0.5, `rgba(${rgb}, 0.42)`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  private rebuildVignette(): void {
+    const c = document.createElement('canvas');
+    c.width = Math.max(256, Math.round(this.w * 0.5));
+    c.height = Math.max(256, Math.round(this.h * 0.5));
+    const vctx = c.getContext('2d');
+    if (!vctx) return;
+    const vw = c.width;
+    const vh = c.height;
+    const vig = vctx.createRadialGradient(
+      vw * 0.5,
+      vh * 0.48,
+      Math.min(vw, vh) * 0.42,
+      vw * 0.5,
+      vh * 0.5,
+      Math.hypot(vw, vh) * 0.62
+    );
+    vig.addColorStop(0, 'rgba(8, 18, 28, 0)');
+    vig.addColorStop(1, 'rgba(6, 16, 26, 0.24)');
+    vctx.fillStyle = vig;
+    vctx.fillRect(0, 0, vw, vh);
+    this.vignetteCanvas = c;
+  }
+
+  private bakeLimestoneTile(img: HTMLImageElement): HTMLCanvasElement {
+    const targetW = 256;
+    const scale = img.naturalWidth > targetW ? targetW / img.naturalWidth : 1;
+    const tw = Math.max(32, Math.round(img.naturalWidth * scale));
+    const th = Math.max(32, Math.round(img.naturalHeight * scale));
+    const tile = document.createElement('canvas');
+    tile.width = tw;
+    tile.height = th;
+    const tctx = tile.getContext('2d');
+    if (tctx) {
+      tctx.imageSmoothingEnabled = true;
+      tctx.imageSmoothingQuality = 'high';
+      tctx.drawImage(img, 0, 0, tw, th);
+    }
+    return tile;
   }
 
   private enqueueBakeTask(task: () => void): void {
@@ -245,96 +300,26 @@ export class WindwardEngine {
   }
 
   /**
-   * Builds a 2x-wide smoothly blended ping-pong continuation [A | rev(A)] from the exact same
-   * 4K photograph so every meeting edge flows directly into its own related scenery
-   * (cliff -> cliff, sunlit sea -> sunlit sea, sunset -> sunset, night -> night) with zero
-   * abrupt scene jump and cosine-feathered seam softening to prevent harsh butterfly creases.
+   * Copies the already mathematically seamless 360-degree periodic panorama 1:1 onto a fast GPU canvas.
+   * ZERO mirroring [A | rev(A)] — eliminates all flipped-page symmetry, dark-vs-light joins, and seam lines!
    */
   private bakeSeamlessStrip(
     img: HTMLImageElement,
-    halfMaxW = 1024,
-    featherTopRatio = 0
+    maxW = 1280
   ): HTMLCanvasElement {
-    const scale = img.naturalWidth > halfMaxW ? halfMaxW / img.naturalWidth : 1;
-    const rawW = Math.max(48, Math.round(img.naturalWidth * scale));
-    const h = Math.max(16, Math.round(img.naturalHeight * scale));
-    // Trim a tiny margin from left/right edges so raw JPEG borders never form a vertical seam line
-    const trim = Math.min(8, Math.floor(rawW * 0.012));
-    const halfW = rawW - trim * 2;
-    const totalW = halfW * 2;
+    const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
+    const w = Math.max(64, Math.round(img.naturalWidth * scale));
+    const h = Math.max(32, Math.round(img.naturalHeight * scale));
 
-    const srcCanvas = document.createElement('canvas');
-    srcCanvas.width = rawW;
-    srcCanvas.height = h;
-    const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
-    if (!sctx) return srcCanvas;
-    sctx.imageSmoothingEnabled = true;
-    sctx.imageSmoothingQuality = 'high';
-    sctx.drawImage(img, 0, 0, rawW, h);
-
-    const srcData = sctx.getImageData(0, 0, rawW, h).data;
     const outCanvas = document.createElement('canvas');
-    outCanvas.width = totalW;
+    outCanvas.width = w;
     outCanvas.height = h;
     const octx = outCanvas.getContext('2d');
     if (!octx) return outCanvas;
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(img, 0, 0, w, h);
 
-    const outImg = octx.createImageData(totalW, h);
-    const out = outImg.data;
-    const fadeH = featherTopRatio > 0 ? Math.max(1, Math.round(h * featherTopRatio)) : 0;
-    // Soft multi-sample cushion width around each mirrored join so symmetry creases dissolve organically
-    const softHalf = Math.max(10, Math.round(halfW * 0.075));
-
-    const sampleMirrored = (rowOff: number, x: number): [number, number, number, number] => {
-      // Map any x cleanly in the periodic 2*halfW ping-pong domain
-      const wx = ((x % totalW) + totalW) % totalW;
-      const sx = wx < halfW ? wx : totalW - 1 - wx;
-      const idx = rowOff + (trim + sx) * 4;
-      return [srcData[idx], srcData[idx + 1], srcData[idx + 2], srcData[idx + 3]];
-    };
-
-    for (let y = 0; y < h; y++) {
-      const topAlpha = fadeH > 0 && y < fadeH ? 0.5 - 0.5 * Math.cos((Math.PI * (y + 0.5)) / fadeH) : 1;
-      const rowOffSrc = y * rawW * 4;
-      const rowOffOut = y * totalW * 4;
-
-      for (let x = 0; x < totalW; x++) {
-        // Distance to nearest join seam (x = 0/totalW or x = halfW)
-        const dMid = Math.abs(x - halfW);
-        const dEdge = Math.min(x, totalW - x);
-        const dSeam = Math.min(dMid, dEdge);
-        const di = rowOffOut + x * 4;
-
-        if (dSeam < softHalf) {
-          // Gentle horizontal cosine softening right over the join erases sharp butterfly fold lines
-          const u = 1 - dSeam / softHalf; // 1 at seam, 0 at cushion edge
-          const blend = 0.5 - 0.5 * Math.cos(u * Math.PI);
-          const span = Math.max(2, Math.round(blend * softHalf * 0.55));
-          const c0 = sampleMirrored(rowOffSrc, x);
-          const cL = sampleMirrored(rowOffSrc, x - span);
-          const cR = sampleMirrored(rowOffSrc, x + span);
-          const wSoft = blend * 0.58;
-          const wCenter = 1 - wSoft;
-          const avgR = (cL[0] + cR[0]) * 0.5;
-          const avgG = (cL[1] + cR[1]) * 0.5;
-          const avgB = (cL[2] + cR[2]) * 0.5;
-          const avgA = (cL[3] + cR[3]) * 0.5;
-          out[di] = Math.round(c0[0] * wCenter + avgR * wSoft);
-          out[di + 1] = Math.round(c0[1] * wCenter + avgG * wSoft);
-          out[di + 2] = Math.round(c0[2] * wCenter + avgB * wSoft);
-          out[di + 3] = Math.round((c0[3] * wCenter + avgA * wSoft) * topAlpha);
-        } else {
-          const sx = x < halfW ? x : totalW - 1 - x;
-          const si = rowOffSrc + (trim + sx) * 4;
-          out[di] = srcData[si];
-          out[di + 1] = srcData[si + 1];
-          out[di + 2] = srcData[si + 2];
-          out[di + 3] = Math.round(srcData[si + 3] * topAlpha);
-        }
-      }
-    }
-
-    octx.putImageData(outImg, 0, 0);
     return outCanvas;
   }
 
@@ -347,13 +332,14 @@ export class WindwardEngine {
 
   private emitLoadProgress(): void {
     if (!this.onLoadChange || this.disposed) return;
-    const activeSkyReady = this.mode === 'breeze'
+    const activeSkyUrl = this.mode === 'breeze' ? breezeSkyUrl : classicSkyUrl;
+    const activeSkyReady = (this.mode === 'breeze'
       ? Boolean(this.breezeSkyStrip)
-      : Boolean(this.classicSkyStrip);
-    const stoneReady = this.isImgReady(this.limestoneImg);
-    const f0 = Boolean(this.kingfisherFrames[0]);
-    const f1 = Boolean(this.kingfisherFrames[1]);
-    const f2 = Boolean(this.kingfisherFrames[2]);
+      : Boolean(this.classicSkyStrip)) || this.loadErrors.has(activeSkyUrl);
+    const stoneReady = Boolean(this.limestoneTile) || this.loadErrors.has(limestoneUrl);
+    const f0 = Boolean(this.kingfisherFrames[0]) || this.loadErrors.has(kingfisherUpUrl);
+    const f1 = Boolean(this.kingfisherFrames[1]) || this.loadErrors.has(kingfisherMidUrl);
+    const f2 = Boolean(this.kingfisherFrames[2]) || this.loadErrors.has(kingfisherDownUrl);
     const doneCount =
       (activeSkyReady ? 1 : 0) +
       (stoneReady ? 1 : 0) +
@@ -362,6 +348,10 @@ export class WindwardEngine {
       (f2 ? 1 : 0);
     const progress = doneCount / 5;
     const ready = doneCount === 5;
+    if (ready && this.splashActive) {
+      this.splashActive = false;
+      this.lastTs = performance.now();
+    }
     if (progress !== this.lastLoadProgress || ready !== this.lastLoadReady) {
       this.lastLoadProgress = progress;
       this.lastLoadReady = ready;
@@ -369,54 +359,83 @@ export class WindwardEngine {
     }
   }
 
+  private waitImageDecode(img: HTMLImageElement, onDone: () => void, onFail: () => void): void {
+    const finish = () => {
+      if (this.disposed) return;
+      if (img.naturalWidth > 0) {
+        if (typeof img.decode === 'function') {
+          img.decode().catch(() => undefined).finally(() => {
+            if (!this.disposed) onDone();
+          });
+        } else {
+          onDone();
+        }
+      } else {
+        onFail();
+      }
+    };
+    if (img.complete) {
+      if (img.naturalWidth > 0) finish();
+      else onFail();
+      return;
+    }
+    img.addEventListener('load', finish, { once: true });
+    img.addEventListener('error', () => {
+      if (!this.disposed) onFail();
+    }, { once: true });
+  }
+
   private loadPhotoAssets(): void {
     const isCompactScreen = this.w < 768;
-    // Keep full crisp 4K coastal sharpness on both phone and PC — all heavy baking completes behind the splash screen
-    const skyHalfW = isCompactScreen ? 960 : 1280;
+    // Keep sky textures crisp and fast across every phone & desktop GPU (<=1280px wide, zero mirroring)
+    const skyHalfW = isCompactScreen ? 1024 : 1280;
 
     const loadBaked = (
       src: string,
       assignImg: (img: HTMLImageElement) => void,
-      assignStrip?: (strip: HTMLCanvasElement) => void,
+      assignCanvas?: (canvas: HTMLCanvasElement) => void,
+      kind: 'sky' | 'stone' = 'sky',
       halfMaxW = skyHalfW,
-      featherTopRatio = 0,
       highPriority = false
     ) => {
-      const stripKey = `${src}|pp|${halfMaxW}|${featherTopRatio}`;
+      const stripKey = `${src}|${kind}|${halfMaxW}`;
       const cachedImg = PHOTO_CACHE.images.get(src);
       const cachedStrip = PHOTO_CACHE.strips.get(stripKey);
       const scheduleBake = (img: HTMLImageElement) => {
-        if (!assignStrip) {
+        if (!assignCanvas || !img.naturalWidth) {
           this.emitLoadProgress();
           return;
         }
-        if (!img.naturalWidth) return;
         const existing = PHOTO_CACHE.strips.get(stripKey);
         if (existing) {
-          assignStrip(existing);
+          assignCanvas(existing);
           this.emitLoadProgress();
           return;
         }
         this.enqueueBakeTask(() => {
           if (this.disposed || !img.naturalWidth) return;
           const done = PHOTO_CACHE.strips.get(stripKey);
-          const baked = done ?? this.bakeSeamlessStrip(img, halfMaxW, featherTopRatio);
+          const baked =
+            done ??
+            (kind === 'stone' ? this.bakeLimestoneTile(img) : this.bakeSeamlessStrip(img, halfMaxW));
           PHOTO_CACHE.strips.set(stripKey, baked);
-          assignStrip(baked);
+          assignCanvas(baked);
           this.emitLoadProgress();
         });
       };
 
+      const markError = () => {
+        this.loadErrors.add(src);
+        this.emitLoadProgress();
+      };
+
       if (cachedImg) {
         assignImg(cachedImg);
-        if (cachedStrip && assignStrip) {
-          assignStrip(cachedStrip);
-        } else if (cachedImg.complete && cachedImg.naturalWidth) {
-          scheduleBake(cachedImg);
-        } else if (assignStrip) {
-          cachedImg.addEventListener('load', () => {
-            if (!this.disposed) scheduleBake(cachedImg);
-          }, { once: true });
+        if (cachedStrip && assignCanvas) {
+          assignCanvas(cachedStrip);
+          this.emitLoadProgress();
+        } else {
+          this.waitImageDecode(cachedImg, () => scheduleBake(cachedImg), markError);
         }
         return;
       }
@@ -428,14 +447,8 @@ export class WindwardEngine {
       }
       PHOTO_CACHE.images.set(src, img);
       assignImg(img);
-      const onReady = () => {
-        if (!this.disposed && img.naturalWidth) scheduleBake(img);
-      };
-      img.onload = onReady;
+      this.waitImageDecode(img, () => scheduleBake(img), markError);
       img.src = src;
-      if (img.complete && img.naturalWidth) {
-        onReady();
-      }
     };
 
     const loadBirdFrame = (src: string, idx: number, highPriority: boolean) => {
@@ -463,54 +476,53 @@ export class WindwardEngine {
           this.emitLoadProgress();
         });
       };
+      const markError = () => {
+        this.loadErrors.add(src);
+        this.emitLoadProgress();
+      };
       if (!cachedImg) {
         img.decoding = 'async';
         if (highPriority && 'fetchPriority' in img) {
           (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = 'high';
         }
         PHOTO_CACHE.images.set(src, img);
-        img.onload = scheduleExtract;
+        this.waitImageDecode(img, scheduleExtract, markError);
         img.src = src;
-      }
-      if (img.complete && img.naturalWidth) {
-        scheduleExtract();
-      } else if (cachedImg) {
-        img.addEventListener('load', scheduleExtract, { once: true });
+      } else {
+        this.waitImageDecode(img, scheduleExtract, markError);
       }
     };
 
-    // Tier 1 (Immediate high-priority): active mode continuous sky+ocean photo, mid bird pose, limestone, then remaining bird poses
+    // Tier 1 (Immediate high-priority): active mode continuous sky+ocean photo, limestone tile, and all 3 bird frames
     const startClassic = this.mode === 'classic';
     if (startClassic) {
-      loadBaked(classicSkyUrl, (img) => { this.classicSkyImg = img; }, (strip) => { this.classicSkyStrip = strip; }, skyHalfW, 0, true);
+      loadBaked(classicSkyUrl, (img) => { this.classicSkyImg = img; }, (strip) => { this.classicSkyStrip = strip; }, 'sky', skyHalfW, true);
     } else {
-      loadBaked(breezeSkyUrl, (img) => { this.breezeSkyImg = img; }, (strip) => { this.breezeSkyStrip = strip; }, skyHalfW, 0, true);
+      loadBaked(breezeSkyUrl, (img) => { this.breezeSkyImg = img; }, (strip) => { this.breezeSkyStrip = strip; }, 'sky', skyHalfW, true);
     }
     loadBirdFrame(kingfisherMidUrl, 1, true);
-    loadBaked(limestoneUrl, (img) => { this.limestoneImg = img; }, undefined, skyHalfW, 0, true);
+    loadBaked(limestoneUrl, (img) => { this.limestoneImg = img; }, (tile) => { this.limestoneTile = tile; }, 'stone', 256, true);
     loadBirdFrame(kingfisherUpUrl, 0, true);
     loadBirdFrame(kingfisherDownUrl, 2, true);
     this.emitLoadProgress();
 
-    // Tier 2 (Quiet idle preload right after first paint): alternate mode sky so Classic <-> Breeze stays instant
-    // (Day -> Evening Sunset -> Moonlit Night all grade inside this SAME continuous scene — zero extra downloads!)
-    this.scheduleDeferred(420, () => {
+    // Tier 2 (Quiet idle preload after first reveal): alternate mode sky so Classic <-> Breeze switches instantaneously
+    this.scheduleDeferred(900, () => {
       if (startClassic) {
-        loadBaked(breezeSkyUrl, (img) => { this.breezeSkyImg = img; }, (strip) => { this.breezeSkyStrip = strip; }, skyHalfW, 0, false);
+        loadBaked(breezeSkyUrl, (img) => { this.breezeSkyImg = img; }, (strip) => { this.breezeSkyStrip = strip; }, 'sky', skyHalfW, false);
       } else {
-        loadBaked(classicSkyUrl, (img) => { this.classicSkyImg = img; }, (strip) => { this.classicSkyStrip = strip; }, skyHalfW, 0, false);
+        loadBaked(classicSkyUrl, (img) => { this.classicSkyImg = img; }, (strip) => { this.classicSkyStrip = strip; }, 'sky', skyHalfW, false);
       }
     });
   }
 
   /**
    * Studio-grade soft chroma-key + magenta edge despill extractor.
-   * Uses min(R - G, B - G) so cobalt blues, turquoises, rufous oranges,
-   * dark beak, and white throat/catchlight stay 100% intact while pure
-   * #FF00FF studio background dissolves into a crisp feathered alpha matte.
+   * Downscales to 512px wide (still 3x+ supersampled above rendered bird size on phones/PCs!)
+   * so extraction runs 4x faster and uses 4x less GPU VRAM with razor-sharp feather rims.
    */
   private extractChromaCutout(img: HTMLImageElement): HTMLCanvasElement {
-    const maxW = 1024;
+    const maxW = 512;
     const ratio = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
     const w = Math.max(1, Math.round(img.naturalWidth * ratio));
     const h = Math.max(1, Math.round(img.naturalHeight * ratio));
@@ -838,8 +850,8 @@ export class WindwardEngine {
     const rectH = parent ? parent.clientHeight : window.innerHeight;
     this.w = Math.max(320, rectW);
     this.h = Math.max(420, rectH);
-    // Crisp retina DPR (1.75 on phones, 2 on desktops) cuts mobile GPU fill-rate heavily with zero visible blur
-    const maxDpr = this.w < 768 ? 1.75 : 2;
+    // Balanced retina DPR (1.5 on phones, 1.75 on tablets, 2 on desktops) cuts GPU fill-rate sharply with crisp visuals
+    const maxDpr = this.w < 768 ? 1.5 : this.w < 1200 ? 1.75 : 2;
     this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
 
     this.canvas.width = Math.round(this.w * this.dpr);
@@ -850,6 +862,7 @@ export class WindwardEngine {
     // Balanced scale: consistent jump & column ratios across portrait phones and wide desktops
     this.scale = clamp(this.h / 760, 0.72, 1.24);
     this.seaY = this.h * 0.865;
+    this.rebuildVignette();
 
     if (this.bird) {
       this.bird.x = this.getBirdAnchorX();
@@ -1298,8 +1311,17 @@ export class WindwardEngine {
     this.lastTs = ts;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
-    this.update(dt);
-    this.render();
+    // Keep splash typewriter silky 60fps with zero GPU contention while assets finish decoding/baking
+    if (this.splashActive) {
+      if (this.lastLoadReady && !this.primedUnderSplash) {
+        this.primedUnderSplash = true;
+        this.update(0.016);
+        this.render();
+      }
+    } else {
+      this.update(dt);
+      this.render();
+    }
 
     this.rafId = requestAnimationFrame(this.loop);
   };
@@ -1773,7 +1795,8 @@ export class WindwardEngine {
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    // Hardware bilinear filtering ('medium') avoids Chrome/Safari software Lanczos stalls while staying crisp
+    ctx.imageSmoothingQuality = 'medium';
 
     // Decaying camera shake
     if (this.shakeTime > 0) {
@@ -1820,19 +1843,10 @@ export class WindwardEngine {
     // 10. Foreground undulating photographic ocean swells, reflections & lacy spray
     this.drawFrontSea(ctx, pal);
 
-    // 11. Subtle natural cinematic vignette for depth framing
-    const vig = ctx.createRadialGradient(
-      this.w * 0.5,
-      this.h * 0.48,
-      Math.min(this.w, this.h) * 0.42,
-      this.w * 0.5,
-      this.h * 0.5,
-      Math.hypot(this.w, this.h) * 0.62
-    );
-    vig.addColorStop(0, 'rgba(8, 18, 28, 0)');
-    vig.addColorStop(1, 'rgba(6, 16, 26, 0.24)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(-20, -20, this.w + 40, this.h + 40);
+    // 11. Cached cinematic vignette (zero per-frame radial gradient allocation)
+    if (this.vignetteCanvas) {
+      ctx.drawImage(this.vignetteCanvas, -20, -20, this.w + 40, this.h + 40);
+    }
 
     // 12. Brief crisp collision flash
     if (this.flashAlpha > 0) {
@@ -1869,40 +1883,32 @@ export class WindwardEngine {
     horizonRatio: number,
     scrollFactor: number,
     driftSpeed: number,
-    alpha: number,
-    isPingPong = true
+    alpha: number
   ): void {
     if (alpha <= 0.004) return;
     const srcW = strip instanceof HTMLImageElement ? strip.naturalWidth : strip.width;
     const srcH = strip instanceof HTMLImageElement ? strip.naturalHeight : strip.height;
     if (!srcW || !srcH) return;
-    const singleW = isPingPong ? srcW * 0.5 : srcW;
-    // Size the single continuous photo to cover BOTH sky (0..seaY) AND full ocean (seaY..h) seamlessly on any screen!
+    // Size the single continuous 360-degree photo to cover BOTH sky (0..seaY) AND full ocean (seaY..h) seamlessly on any screen!
     const neededH = Math.max(
       this.seaY / horizonRatio,
       (this.h - this.seaY + 36) / Math.max(0.08, 1 - horizonRatio),
       this.h + 32
     );
-    const scale = Math.max(neededH / srcH, (this.w * 1.18) / singleW);
-    const tileW = srcW * scale;
-    const drawH = srcH * scale;
-    const topY = this.seaY - drawH * horizonRatio;
-    const scroll = ((this.worldScroll * scrollFactor + this.elapsed * driftSpeed) % tileW + tileW) % tileW;
+    const scale = Math.max(neededH / srcH, (this.w * 1.15) / srcW);
+    const tileW = Math.ceil(srcW * scale);
+    const drawH = Math.ceil(srcH * scale);
+    const topY = Math.min(0, Math.round(this.seaY - drawH * horizonRatio));
+    const scroll = Math.round(((this.worldScroll * scrollFactor + this.elapsed * driftSpeed) % tileW + tileW) % tileW);
 
     ctx.save();
     ctx.globalAlpha *= alpha;
-    // Single-pass GPU repeat-x pattern eliminates double-alpha overlap seams and sub-pixel vertical lines completely
-    const pattern = this.getRepeatXPattern(ctx, strip);
-    if (pattern) {
-      ctx.translate(-scroll, topY);
-      ctx.scale(scale, scale);
-      ctx.fillStyle = pattern;
-      ctx.fillRect(scroll / scale - 2, 0, this.w / scale + 4, srcH);
-    } else {
-      const snapW = Math.round(tileW);
-      for (let x = Math.floor(-scroll); x < this.w + 2; x += snapW) {
-        ctx.drawImage(strip, x, topY, snapW, drawH);
-      }
+    // Full-frame integer-aligned periodic tiling: zero fractional srcX resampling & zero seam lines at ANY resolution or alpha!
+    let x = -scroll;
+    const viewRight = Math.ceil(this.w);
+    while (x < viewRight) {
+      ctx.drawImage(strip, 0, 0, srcW, srcH, x, topY, tileW, drawH);
+      x += tileW;
     }
     ctx.restore();
   }
@@ -1913,27 +1919,25 @@ export class WindwardEngine {
     parallaxDrift: number,
     bAlpha: number
   ): void {
-    // Show raw loaded image immediately while seamless ping-pong strip finishes baking off-thread
     const cSrc = this.classicSkyStrip ?? (this.isImgReady(this.classicSkyImg) ? this.classicSkyImg : null);
     const bSrc = this.breezeSkyStrip ?? (this.isImgReady(this.breezeSkyImg) ? this.breezeSkyImg : null);
-    const cPP = Boolean(this.classicSkyStrip);
-    const bPP = Boolean(this.breezeSkyStrip);
+    const CLASSIC_HORIZON = 0.7213;
+    const BREEZE_HORIZON = 0.7721;
     if (bSrc && bAlpha >= 0.996) {
-      this.drawPhotoStrip(ctx, bSrc, 0.755, parallaxScroll, parallaxDrift, 1, bPP);
+      this.drawPhotoStrip(ctx, bSrc, BREEZE_HORIZON, parallaxScroll, parallaxDrift, 1);
       return;
     }
     if (cSrc && bAlpha <= 0.004) {
-      this.drawPhotoStrip(ctx, cSrc, 0.785, parallaxScroll, parallaxDrift, 1, cPP);
+      this.drawPhotoStrip(ctx, cSrc, CLASSIC_HORIZON, parallaxScroll, parallaxDrift, 1);
       return;
     }
     if (cSrc && bSrc) {
-      // Exact opaque base + linear crossfade (zero background bleed, zero decode stall!)
-      this.drawPhotoStrip(ctx, cSrc, 0.785, parallaxScroll, parallaxDrift, 1, cPP);
-      this.drawPhotoStrip(ctx, bSrc, 0.755, parallaxScroll, parallaxDrift, bAlpha, bPP);
+      this.drawPhotoStrip(ctx, cSrc, CLASSIC_HORIZON, parallaxScroll, parallaxDrift, 1);
+      this.drawPhotoStrip(ctx, bSrc, BREEZE_HORIZON, parallaxScroll, parallaxDrift, bAlpha);
     } else if (cSrc) {
-      this.drawPhotoStrip(ctx, cSrc, 0.785, parallaxScroll, parallaxDrift, 1, cPP);
+      this.drawPhotoStrip(ctx, cSrc, CLASSIC_HORIZON, parallaxScroll, parallaxDrift, 1);
     } else if (bSrc) {
-      this.drawPhotoStrip(ctx, bSrc, 0.755, parallaxScroll, parallaxDrift, 1, bPP);
+      this.drawPhotoStrip(ctx, bSrc, BREEZE_HORIZON, parallaxScroll, parallaxDrift, 1);
     }
   }
 
@@ -1944,14 +1948,18 @@ export class WindwardEngine {
     const s = this.scale;
     const span = this.w + 460 * s;
     ctx.save();
-    const hazeColor =
+    const sprite =
       tod.night > 0.55
-        ? '142, 168, 214'
+        ? this.glowNightCanvas
         : tod.sunset > 0.45
-          ? '255, 174, 118'
-          : '255, 252, 245';
+          ? this.glowSunsetCanvas
+          : this.glowDayCanvas;
+    if (!sprite) {
+      ctx.restore();
+      return;
+    }
 
-    // Secondary soft atmospheric mist banks gliding faster than distant mountains for live 3D depth
+    // Secondary soft atmospheric mist banks using cached exact-color glow sprites (zero per-frame gradient allocations)
     const hazeCount = this.w < 768 ? 3 : 5;
     for (let i = 0; i < hazeCount; i++) {
       const speedMul = i < 3 ? 0.22 : 0.34;
@@ -1960,15 +1968,8 @@ export class WindwardEngine {
       const ry = (0.14 + (i % 3) * 0.19) * this.seaY + Math.sin(this.elapsed * 0.32 + i * 1.8) * 9 * s;
       const rw = (220 + (i % 3) * 110) * s;
       const rh = (36 + (i % 2) * 22) * s;
-      const alpha = (i < 3 ? 0.08 : 0.055) * (1 - tod.night * 0.25);
-
-      const g = ctx.createRadialGradient(rx, ry, rw * 0.08, rx, ry, rw * 0.6);
-      g.addColorStop(0, `rgba(${hazeColor}, ${alpha.toFixed(3)})`);
-      g.addColorStop(1, `rgba(${hazeColor}, 0)`);
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.ellipse(rx, ry, rw * 0.6, rh, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalAlpha = (i < 3 ? 0.08 : 0.055) * (1 - tod.night * 0.25);
+      ctx.drawImage(sprite, rx - rw * 0.6, ry - rh, rw * 1.2, rh * 2);
     }
     ctx.restore();
   }
@@ -1995,46 +1996,51 @@ export class WindwardEngine {
     // 3. Drifting multi-plane translucent coastal cloud-haze moving across the same sky
     this.drawMovingHazeLayers(ctx, tod);
 
-    // 4. Unified in-place Evening Golden-Hour Sunset & Moonlit Night lighting grades (works smoothly on both Classic & Breeze!)
+    // 4. ONE continuous full-viewport Evening Sunset & Moonlit Night lighting grade (sky + ocean unified, ZERO horizon seam!)
     const sunX = this.w * (0.8 * cAlpha + 0.48 * bAlpha);
+    const fullH = this.h + 48;
+    const horizonFrac = clamp(this.seaY / Math.max(1, fullH), 0.1, 0.95);
     if (tod.sunset > 0.01) {
       ctx.save();
       ctx.globalCompositeOperation = 'multiply';
-      const sMult = ctx.createLinearGradient(0, 0, 0, this.seaY + 24);
+      const sMult = ctx.createLinearGradient(0, 0, 0, fullH);
       sMult.addColorStop(0, `rgba(148, 86, 134, ${(tod.sunset * 0.72).toFixed(3)})`);
-      sMult.addColorStop(0.48, `rgba(255, 148, 96, ${(tod.sunset * 0.68).toFixed(3)})`);
-      sMult.addColorStop(1, `rgba(255, 178, 108, ${(tod.sunset * 0.56).toFixed(3)})`);
+      sMult.addColorStop(horizonFrac * 0.55, `rgba(255, 148, 96, ${(tod.sunset * 0.68).toFixed(3)})`);
+      sMult.addColorStop(horizonFrac, `rgba(255, 178, 108, ${(tod.sunset * 0.56).toFixed(3)})`);
+      sMult.addColorStop(1, `rgba(132, 74, 94, ${(tod.sunset * 0.72).toFixed(3)})`);
       ctx.fillStyle = sMult;
-      ctx.fillRect(-24, -24, this.w + 48, this.seaY + 48);
+      ctx.fillRect(-24, -24, this.w + 48, fullH);
       ctx.restore();
 
-      // Warm golden-hour atmospheric scatter washing over the exact same clouds and distant coast
+      // Warm golden-hour atmospheric scatter washing continuously across horizon & sea
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
-      const sGlow = ctx.createLinearGradient(0, this.seaY * 0.25, 0, this.seaY + 12);
+      const sGlow = ctx.createLinearGradient(0, this.seaY * 0.25, 0, fullH);
       sGlow.addColorStop(0, 'rgba(255, 132, 72, 0)');
-      sGlow.addColorStop(0.68, `rgba(255, 146, 78, ${(tod.sunset * 0.24).toFixed(3)})`);
-      sGlow.addColorStop(1, `rgba(255, 198, 118, ${(tod.sunset * 0.34).toFixed(3)})`);
+      sGlow.addColorStop(0.55, `rgba(255, 146, 78, ${(tod.sunset * 0.22).toFixed(3)})`);
+      sGlow.addColorStop(0.76, `rgba(255, 198, 118, ${(tod.sunset * 0.32).toFixed(3)})`);
+      sGlow.addColorStop(1, 'rgba(255, 132, 72, 0)');
       ctx.fillStyle = sGlow;
-      ctx.fillRect(-24, this.seaY * 0.25, this.w + 48, this.seaY * 0.75 + 24);
+      ctx.fillRect(-24, this.seaY * 0.25, this.w + 48, fullH - this.seaY * 0.25);
       ctx.restore();
     }
 
     if (tod.night > 0.01) {
-      // Hollywood day-for-night sapphire moonlight grade keeping all real 4K clouds & cliffs razor-sharp!
+      // Single continuous day-for-night sapphire moonlight grade covering sky AND ocean seamlessly!
       ctx.save();
       ctx.globalCompositeOperation = 'multiply';
-      const nMult = ctx.createLinearGradient(0, 0, 0, this.seaY + 24);
+      const nMult = ctx.createLinearGradient(0, 0, 0, fullH);
       nMult.addColorStop(0, `rgba(22, 38, 86, ${(0.9 * tod.night).toFixed(3)})`);
-      nMult.addColorStop(0.58, `rgba(38, 62, 114, ${(0.86 * tod.night).toFixed(3)})`);
-      nMult.addColorStop(1, `rgba(52, 78, 128, ${(0.78 * tod.night).toFixed(3)})`);
+      nMult.addColorStop(horizonFrac * 0.65, `rgba(38, 62, 114, ${(0.86 * tod.night).toFixed(3)})`);
+      nMult.addColorStop(horizonFrac, `rgba(52, 78, 128, ${(0.78 * tod.night).toFixed(3)})`);
+      nMult.addColorStop(1, `rgba(12, 24, 58, ${(0.9 * tod.night).toFixed(3)})`);
       ctx.fillStyle = nMult;
-      ctx.fillRect(-24, -24, this.w + 48, this.seaY + 48);
+      ctx.fillRect(-24, -24, this.w + 48, fullH);
       ctx.restore();
 
       ctx.save();
       ctx.fillStyle = `rgba(6, 14, 34, ${(0.34 * tod.night).toFixed(3)})`;
-      ctx.fillRect(-24, -24, this.w + 48, this.seaY + 34);
+      ctx.fillRect(-24, -24, this.w + 48, fullH);
       ctx.restore();
 
       // Delicate twinkling starfield in the upper sky
@@ -2821,107 +2827,6 @@ export class WindwardEngine {
     }
   }
 
-  /**
-   * Animates live undulating wave motion directly from the bottom ocean band [horizonRatio .. 1]
-   * of the EXACT SAME Classic/Breeze photo used for the sky. Zero separate ocean image, so color,
-   * horizon line, lighting, and reflections match the background 100% continuously!
-   */
-  private drawUnifiedPhotoOcean(
-    ctx: CanvasRenderingContext2D,
-    source: HTMLCanvasElement | HTMLImageElement,
-    horizonRatio: number,
-    isPingPong: boolean,
-    alpha: number,
-    waveAmp: number,
-    sliceCount: number,
-    phaseOffset: number,
-    extraParallax: number
-  ): void {
-    const srcW = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
-    const srcH = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
-    if (!srcW || !srcH || alpha <= 0.004) return;
-    const singleW = isPingPong ? srcW * 0.5 : srcW;
-    const neededH = Math.max(
-      this.seaY / horizonRatio,
-      (this.h - this.seaY + 36) / Math.max(0.08, 1 - horizonRatio),
-      this.h + 32
-    );
-    const scale = Math.max(neededH / srcH, (this.w * 1.18) / singleW);
-    const tileW = srcW * scale;
-    const drawH = srcH * scale;
-    const seaSrcStart = srcH * horizonRatio;
-    const seaSrcSpan = Math.max(12, srcH - seaSrcStart);
-    const seaDstH = Math.max(24, this.h - this.seaY + 28);
-    const sliceDstH = seaDstH / sliceCount;
-    const srcBandH = seaSrcSpan / sliceCount;
-    const yScale = (sliceDstH + 4.5) / srcBandH;
-    const baseScroll = this.worldScroll * 0.14 + this.elapsed * 22;
-
-    const pattern = this.getRepeatXPattern(ctx, source);
-    ctx.save();
-    ctx.globalAlpha *= alpha;
-    for (let i = 0; i < sliceCount; i++) {
-      const t = i / sliceCount;
-      // Lock horizon slice (t=0) smoothly to the coastline photo, accelerating gently into foreground ripples
-      const depthCurve = t * t;
-      const swayX =
-        Math.sin(this.elapsed * (1.15 + t * 1.05) + t * 3.8 + phaseOffset) * waveAmp * (0.1 + t * 0.9);
-      const heaveY =
-        Math.cos(this.elapsed * (1.35 + t * 0.75) + t * 3.1 + phaseOffset) * (waveAmp * 0.16) * t;
-      const rowScroll =
-        ((baseScroll + this.worldScroll * (extraParallax * depthCurve) + this.elapsed * (t * 24) + swayX) % tileW + tileW) %
-        tileW;
-      const srcY = seaSrcStart + i * srcBandH;
-      const destY = this.seaY + i * sliceDstH + heaveY;
-
-      if (pattern) {
-        ctx.save();
-        ctx.translate(-rowScroll, destY - srcY * yScale);
-        ctx.scale(scale, yScale);
-        ctx.fillStyle = pattern;
-        ctx.fillRect(rowScroll / scale - 2, srcY, this.w / scale + 4, srcBandH);
-        ctx.restore();
-      } else {
-        const snapW = Math.round(tileW);
-        for (let x = Math.floor(-rowScroll); x < this.w + 4; x += snapW) {
-          ctx.drawImage(source, 0, srcY, srcW, srcBandH, x, destY, snapW, sliceDstH + 4.5);
-        }
-      }
-    }
-    ctx.restore();
-  }
-
-  private drawUnifiedOceanComposite(
-    ctx: CanvasRenderingContext2D,
-    bAlpha: number,
-    alpha: number,
-    waveAmp: number,
-    sliceCount: number,
-    phaseOffset: number,
-    extraParallax: number
-  ): void {
-    const cSrc = this.classicSkyStrip ?? (this.isImgReady(this.classicSkyImg) ? this.classicSkyImg : null);
-    const bSrc = this.breezeSkyStrip ?? (this.isImgReady(this.breezeSkyImg) ? this.breezeSkyImg : null);
-    const cPP = Boolean(this.classicSkyStrip);
-    const bPP = Boolean(this.breezeSkyStrip);
-    if (bSrc && bAlpha >= 0.996) {
-      this.drawUnifiedPhotoOcean(ctx, bSrc, 0.755, bPP, alpha, waveAmp, sliceCount, phaseOffset, extraParallax);
-      return;
-    }
-    if (cSrc && bAlpha <= 0.004) {
-      this.drawUnifiedPhotoOcean(ctx, cSrc, 0.785, cPP, alpha, waveAmp, sliceCount, phaseOffset, extraParallax);
-      return;
-    }
-    if (cSrc && bSrc) {
-      this.drawUnifiedPhotoOcean(ctx, cSrc, 0.785, cPP, alpha, waveAmp, sliceCount, phaseOffset, extraParallax);
-      this.drawUnifiedPhotoOcean(ctx, bSrc, 0.755, bPP, alpha * bAlpha, waveAmp, sliceCount, phaseOffset, extraParallax);
-    } else if (cSrc) {
-      this.drawUnifiedPhotoOcean(ctx, cSrc, 0.785, cPP, alpha, waveAmp, sliceCount, phaseOffset, extraParallax);
-    } else if (bSrc) {
-      this.drawUnifiedPhotoOcean(ctx, bSrc, 0.755, bPP, alpha, waveAmp, sliceCount, phaseOffset, extraParallax);
-    }
-  }
-
   private drawBackSea(ctx: CanvasRenderingContext2D, pal: SkyPalette): void {
     const s = this.scale;
     const seaTop = this.seaY;
@@ -2930,12 +2835,9 @@ export class WindwardEngine {
     const bAlpha = clamp(this.modeBlend, 0, 1);
     const hasPhoto = Boolean(this.classicSkyStrip || this.breezeSkyStrip || this.isImgReady(this.classicSkyImg) || this.isImgReady(this.breezeSkyImg));
 
-    // 1. Live animated ocean rippling DIRECTLY from the exact same Classic/Breeze photo's own water!
-    if (hasPhoto) {
-      const waveMult = this.mode === 'breeze' ? 0.78 : 1.08;
-      const backSlices = this.w < 768 ? 10 : 15;
-      this.drawUnifiedOceanComposite(ctx, bAlpha, 1, 9.5 * s * waveMult, backSlices, 0, 0.34);
-    } else {
+    // Only draw fallback sea gradient if no coastal photo is ready yet.
+    // When a photo IS loaded, sky+coast+ocean stay 100% ONE single continuous unbroken image from drawSky() — ZERO split or shifted seam!
+    if (!hasPhoto) {
       const grad = ctx.createLinearGradient(0, seaTop, 0, this.h + 28);
       grad.addColorStop(0, rgbCss(pal.seaHighlight));
       grad.addColorStop(0.55, rgbCss(pal.seaMid));
@@ -2944,60 +2846,7 @@ export class WindwardEngine {
       ctx.fillRect(-24, seaTop, this.w + 48, seaH);
     }
 
-    // 2. Unified Evening Sunset / Moonlit Night water grading matching the EXACT sky lighting above!
-    if (tod.sunset > 0.01) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'multiply';
-      const sSeaMult = ctx.createLinearGradient(0, seaTop, 0, this.h + 18);
-      sSeaMult.addColorStop(0, `rgba(255, 178, 108, ${(tod.sunset * 0.56).toFixed(3)})`);
-      sSeaMult.addColorStop(0.45, `rgba(222, 118, 96, ${(tod.sunset * 0.68).toFixed(3)})`);
-      sSeaMult.addColorStop(1, `rgba(128, 72, 92, ${(tod.sunset * 0.74).toFixed(3)})`);
-      ctx.fillStyle = sSeaMult;
-      ctx.fillRect(-24, seaTop - 2, this.w + 48, seaH + 2);
-      ctx.restore();
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      const sSeaGlow = ctx.createLinearGradient(0, seaTop, 0, seaTop + seaH * 0.55);
-      sSeaGlow.addColorStop(0, `rgba(255, 184, 104, ${(tod.sunset * 0.24).toFixed(3)})`);
-      sSeaGlow.addColorStop(1, 'rgba(255, 132, 72, 0)');
-      ctx.fillStyle = sSeaGlow;
-      ctx.fillRect(-24, seaTop, this.w + 48, seaH * 0.55);
-      ctx.restore();
-    }
-
-    if (tod.night > 0.01) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'multiply';
-      const nSeaMult = ctx.createLinearGradient(0, seaTop, 0, this.h + 18);
-      nSeaMult.addColorStop(0, `rgba(52, 78, 128, ${(0.78 * tod.night).toFixed(3)})`);
-      nSeaMult.addColorStop(0.55, `rgba(26, 48, 96, ${(0.88 * tod.night).toFixed(3)})`);
-      nSeaMult.addColorStop(1, `rgba(12, 24, 58, ${(0.92 * tod.night).toFixed(3)})`);
-      ctx.fillStyle = nSeaMult;
-      ctx.fillRect(-24, seaTop - 2, this.w + 48, seaH + 2);
-      ctx.restore();
-
-      ctx.save();
-      ctx.fillStyle = `rgba(6, 14, 34, ${(0.34 * tod.night).toFixed(3)})`;
-      ctx.fillRect(-24, seaTop - 2, this.w + 48, seaH + 2);
-      ctx.restore();
-    }
-
-    // 3. Soft horizon shimmer line blending the static coast seamlessly into rippling water
-    const hGlow = ctx.createLinearGradient(0, this.seaY - 12 * s, 0, this.seaY + 18 * s);
-    const mistRgb =
-      tod.night > 0.5
-        ? '34, 56, 98'
-        : tod.sunset > 0.45
-          ? '248, 162, 102'
-          : `${Math.round(pal.skyBottom.r)}, ${Math.round(pal.skyBottom.g)}, ${Math.round(pal.skyBottom.b)}`;
-    hGlow.addColorStop(0, `rgba(${mistRgb}, 0)`);
-    hGlow.addColorStop(0.45, `rgba(${mistRgb}, ${(tod.night > 0.5 ? 0.24 : 0.16).toFixed(3)})`);
-    hGlow.addColorStop(1, `rgba(${mistRgb}, 0)`);
-    ctx.fillStyle = hGlow;
-    ctx.fillRect(-24, this.seaY - 12 * s, this.w + 48, 30 * s);
-
-    // 4. Shimmering sun / sunset-amber / moonlight-silver glitter path aligned exactly with the sky glow & moon
+    // Subtle shimmering sun / sunset-amber / moonlight-silver glitter path resting directly over the single continuous photo's ocean
     const sunX = this.w * (0.8 * (1 - bAlpha) + 0.48 * bAlpha);
     const glintRgb =
       tod.night > 0.55
@@ -3210,13 +3059,15 @@ export class WindwardEngine {
     ctx.rect(x, y, w, h);
     ctx.clip();
 
-    if (this.isImgReady(this.limestoneImg)) {
-      const img = this.limestoneImg;
+    const stoneSrc = this.limestoneTile ?? (this.isImgReady(this.limestoneImg) ? this.limestoneImg : null);
+    if (stoneSrc) {
+      const swSrc = stoneSrc instanceof HTMLImageElement ? stoneSrc.naturalWidth : stoneSrc.width;
+      const shSrc = stoneSrc instanceof HTMLImageElement ? stoneSrc.naturalHeight : stoneSrc.height;
       const tileW = Math.max(w * 2.15, 190 * s);
-      const tileH = tileW * (img.naturalHeight / img.naturalWidth);
+      const tileH = tileW * (shSrc / swSrc);
       const sxOff = -((obs.id * 47) % Math.max(1, tileW - w));
       for (let ty = y - ((obs.id * 31) % Math.round(tileH)); ty < y + h; ty += tileH) {
-        ctx.drawImage(img, x + sxOff, ty, tileW, tileH + 1);
+        ctx.drawImage(stoneSrc, x + sxOff, ty, tileW, tileH + 1);
       }
     } else {
       const fallbackGrad = ctx.createLinearGradient(x, 0, x + w, 0);
@@ -3293,8 +3144,8 @@ export class WindwardEngine {
     ctx.roundRect(cx, capY, cw, capH, 3 * s);
     ctx.clip();
 
-    if (this.isImgReady(this.limestoneImg)) {
-      ctx.drawImage(this.limestoneImg, cx, capY - 10 * s, cw * 1.4, cw * 0.9);
+    if (stoneSrc) {
+      ctx.drawImage(stoneSrc, cx, capY - 10 * s, cw * 1.4, cw * 0.9);
     } else {
       ctx.fillStyle = rgbCss(pal.capLit);
       ctx.fillRect(cx, capY, cw, capH);
@@ -3926,71 +3777,55 @@ export class WindwardEngine {
       }
     }
 
-    // 2. Subtle translucent undulating wave pass sampled from the EXACT SAME Classic/Breeze photo ocean!
-    const bAlpha = clamp(this.modeBlend, 0, 1);
+    // 2. Subtle translucent light-ripple sheen directly on top of the single continuous photo's water
+    // (ZERO second ghosted ocean photo copy & ZERO duplicate color tint band!)
     const hasFrontPhoto = Boolean(this.classicSkyStrip || this.breezeSkyStrip || this.isImgReady(this.classicSkyImg) || this.isImgReady(this.breezeSkyImg));
     if (hasFrontPhoto) {
-      const waveMult = this.mode === 'breeze' ? 0.72 : 1.08;
-      const frontSlices = this.w < 768 ? 5 : 8;
-      this.drawUnifiedOceanComposite(ctx, bAlpha, 0.34, 11.5 * s * waveMult, frontSlices, 2.3, 0.56);
-
-      // Gentle time-of-day harmony tint on foreground wave sheen
       const tod = this.getTimeOfDayWeights();
-      if (tod.sunset > 0.02) {
-        ctx.fillStyle = `rgba(255, 148, 86, ${(tod.sunset * 0.14).toFixed(3)})`;
-        ctx.fillRect(-20, this.seaY - 2, this.w + 40, seaH + 12);
-      } else if (tod.night > 0.02) {
-        ctx.fillStyle = `rgba(10, 22, 52, ${(tod.night * 0.28).toFixed(3)})`;
-        ctx.fillRect(-20, this.seaY - 2, this.w + 40, seaH + 12);
+      const glowSprite = this.glowDayCanvas;
+      if (glowSprite) {
+        ctx.globalCompositeOperation = 'screen';
+        const glowCount = this.w < 768 ? 2 : 4;
+        for (let i = 0; i < glowCount; i++) {
+          const swellY = this.seaY + (18 + i * 24) * s;
+          if (swellY > this.h + 12) break;
+          const span = this.w + 300 * s;
+          const sx =
+            ((i * 290 * s - this.worldScroll * (0.58 + i * 0.16) - this.elapsed * (32 + i * 16)) % span + span) % span -
+            150 * s;
+          ctx.globalAlpha = tod.night > 0.4 ? 0.08 : 0.13;
+          ctx.drawImage(glowSprite, sx - 125 * s, swellY - 12 * s, 250 * s, 24 * s);
+        }
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
       }
-
-      // Subtle subsurface translucency surging beneath rolling foreground swells
-      ctx.globalCompositeOperation = 'screen';
-      const glowCount = this.w < 768 ? 2 : 4;
-      for (let i = 0; i < glowCount; i++) {
-        const swellY = this.seaY + (18 + i * 24) * s;
-        if (swellY > this.h + 12) break;
-        const span = this.w + 300 * s;
-        const sx =
-          ((i * 290 * s - this.worldScroll * (0.58 + i * 0.16) - this.elapsed * (32 + i * 16)) % span + span) % span -
-          150 * s;
-        const crestGlow = ctx.createRadialGradient(sx, swellY, 4 * s, sx, swellY, 120 * s);
-        crestGlow.addColorStop(0, rgbCss(pal.seaHighlight, tod.night > 0.4 ? 0.08 : 0.14));
-        crestGlow.addColorStop(1, rgbCss(pal.seaHighlight, 0));
-        ctx.fillStyle = crestGlow;
-        ctx.beginPath();
-        ctx.ellipse(sx, swellY, 125 * s, 14 * s, -0.02, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalCompositeOperation = 'source-over';
     } else {
       const waveMult = this.mode === 'breeze' ? 0.88 : 1.15;
       this.drawOceanSwell(ctx, this.seaY + 6 * s, 5.2 * s * waveMult, 0.018, 1.05, pal, 0.34, 0.58);
       this.drawOceanSwell(ctx, this.seaY + 24 * s, 8.6 * s * waveMult, 0.012, 1.55, pal, 0.62, 0.76);
     }
 
-    // 3. Soft lacy whitewater foam wisps & delicate coastal mist hovering along wave line
-    const foamCount = this.w < 768 ? 8 : 13;
-    for (let i = 0; i < foamCount; i++) {
-      const layerT = (i % 3) / 2;
-      const baseSpeed = 0.52 + layerT * 0.72;
-      const span = this.w + 220 * s;
-      const fx =
-        ((i * 195 * s - this.worldScroll * baseSpeed - this.elapsed * (22 + layerT * 28)) % span + span) % span -
-        110 * s;
-      const fy =
-        this.seaY + (12 + i * 7.2) * s + Math.sin(fx * 0.018 + this.elapsed * 2.2 + i) * (4 + layerT * 3.5) * s;
-      if (fy > this.h - 2) continue;
-      const wLen = (32 + (i % 4) * 20 + layerT * 28) * s;
-      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 2.4 + i * 1.9);
-
-      const foamMist = ctx.createRadialGradient(fx, fy, 1, fx, fy, wLen * 0.55);
-      foamMist.addColorStop(0, rgbCss(pal.foam, (0.24 + layerT * 0.22) * (0.6 + 0.4 * pulse)));
-      foamMist.addColorStop(1, rgbCss(pal.foam, 0));
-      ctx.fillStyle = foamMist;
-      ctx.beginPath();
-      ctx.ellipse(fx, fy, wLen * 0.55, (1.8 + layerT * 1.8) * s, -0.02, 0, Math.PI * 2);
-      ctx.fill();
+    // 3. Soft lacy whitewater foam wisps using cached sprite (zero per-frame gradient allocations)
+    const foamSprite = this.glowDayCanvas;
+    if (foamSprite) {
+      const foamCount = this.w < 768 ? 8 : 13;
+      for (let i = 0; i < foamCount; i++) {
+        const layerT = (i % 3) / 2;
+        const baseSpeed = 0.52 + layerT * 0.72;
+        const span = this.w + 220 * s;
+        const fx =
+          ((i * 195 * s - this.worldScroll * baseSpeed - this.elapsed * (22 + layerT * 28)) % span + span) % span -
+          110 * s;
+        const fy =
+          this.seaY + (12 + i * 7.2) * s + Math.sin(fx * 0.018 + this.elapsed * 2.2 + i) * (4 + layerT * 3.5) * s;
+        if (fy > this.h - 2) continue;
+        const wLen = (32 + (i % 4) * 20 + layerT * 28) * s;
+        const hLen = (1.8 + layerT * 1.8) * s;
+        const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 2.4 + i * 1.9);
+        ctx.globalAlpha = (0.24 + layerT * 0.22) * (0.6 + 0.4 * pulse);
+        ctx.drawImage(foamSprite, fx - wLen * 0.55, fy - hLen, wLen * 1.1, hLen * 2);
+      }
+      ctx.globalAlpha = 1;
     }
 
     ctx.restore();
@@ -4203,14 +4038,15 @@ export class WindwardEngine {
         ctx.fill();
       } else if (p.kind === 'puff') {
         const r = p.size * (1.55 - t * 0.45);
-        const pg = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r);
-        pg.addColorStop(0, p.color);
-        pg.addColorStop(1, 'rgba(255, 252, 244, 0)');
         ctx.globalAlpha = t * 0.55;
-        ctx.fillStyle = pg;
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
-        ctx.fill();
+        if (this.glowDayCanvas) {
+          ctx.drawImage(this.glowDayCanvas, -r, -r, r * 2, r * 2);
+        } else {
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else {
         ctx.fillStyle = p.color;
         ctx.beginPath();

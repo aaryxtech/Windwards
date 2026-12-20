@@ -33,6 +33,7 @@ export default function App() {
   const prevScoreRef = useRef(0);
 
   const handleSplashDone = useCallback(() => {
+    engineRef.current?.setSplashActive(false);
     setShowSplash(false);
   }, []);
 
@@ -50,7 +51,10 @@ export default function App() {
       },
       (progress, ready) => {
         setLoadProgress(progress);
-        if (ready) setAssetsReady(true);
+        if (ready) {
+          setAssetsReady(true);
+          engineRef.current?.setSplashActive(false);
+        }
       }
     );
     engineRef.current = engine;
