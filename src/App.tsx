@@ -110,9 +110,9 @@ export default function App() {
             key={scorePopKey}
             className="score-pop font-display text-5xl sm:text-6xl font-extrabold leading-none tabular-nums tracking-tight text-[#FFFBF2]"
             style={{
-              WebkitTextStroke: '2.5px rgba(20, 42, 60, 0.72)',
+              WebkitTextStroke: '1.2px rgba(12, 26, 40, 0.45)',
               paintOrder: 'stroke fill',
-              textShadow: '0 5px 14px rgba(14, 30, 44, 0.28)',
+              textShadow: '0 4px 18px rgba(8, 20, 34, 0.48), 0 1px 4px rgba(8, 20, 34, 0.35)',
             }}
             aria-live="polite"
           >

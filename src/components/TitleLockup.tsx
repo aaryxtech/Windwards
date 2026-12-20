@@ -56,14 +56,16 @@ export function TitleLockup({ isLight }: TitleLockupProps) {
           textAnchor="middle"
           fill={fill}
           stroke={stroke}
-          strokeWidth="3"
+          strokeWidth={isLight ? '1.4' : '1.8'}
           paintOrder="stroke fill"
           style={{
             fontFamily: '"Fraunces", Georgia, serif',
             fontWeight: 800,
             fontSize: '74px',
             letterSpacing: '-0.025em',
-            filter: 'drop-shadow(0 6px 14px rgba(15, 32, 48, 0.22))',
+            filter: isLight
+              ? 'drop-shadow(0 8px 22px rgba(6, 16, 28, 0.52))'
+              : 'drop-shadow(0 6px 20px rgba(255, 250, 238, 0.72)) drop-shadow(0 2px 6px rgba(14, 30, 44, 0.16))',
           }}
         >
           Windward

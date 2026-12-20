@@ -125,6 +125,13 @@ export class WindwardEngine {
   private lastHudKey = '';
   private disposed = false;
 
+  // Photorealistic 4K coastal assets & smooth mode crossfade
+  private classicSkyImg: HTMLImageElement | null = null;
+  private breezeSkyImg: HTMLImageElement | null = null;
+  private limestoneImg: HTMLImageElement | null = null;
+  private oceanImg: HTMLImageElement | null = null;
+  private modeBlend = 0; // 0 = classic, 1 = breeze
+
   constructor(canvas: HTMLCanvasElement, onHudChange: (snapshot: HudSnapshot) => void) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
@@ -149,11 +156,13 @@ export class WindwardEngine {
       // ignore
     }
 
+    this.modeBlend = this.mode === 'breeze' ? 1 : 0;
     this.audio = new SoundEngine(savedMuted);
     this.textures = createProceduralTextures(ctx);
     this.currentPalette = getPaletteAtProgress(0, this.mode);
     this.bird = this.createBirdState();
 
+    this.loadPhotoAssets();
     this.resize();
     this.initScenery();
     this.seedInitialTitleObstacles();
@@ -162,6 +171,31 @@ export class WindwardEngine {
     this.bindEvents();
     this.lastTs = performance.now();
     this.loop(this.lastTs);
+  }
+
+  private loadPhotoAssets(): void {
+    const load = (src: string, assign: (img: HTMLImageElement) => void) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = src;
+      assign(img);
+    };
+    load('/src/assets/images/coastal_sky_classic_1797803794533.jpg', (img) => {
+      this.classicSkyImg = img;
+    });
+    load('/src/assets/images/coastal_sky_breeze_1797803795165.jpg', (img) => {
+      this.breezeSkyImg = img;
+    });
+    load('/src/assets/images/limestone_column_tex_1797803794157.jpg', (img) => {
+      this.limestoneImg = img;
+    });
+    load('/src/assets/images/ocean_water_tex_1797803794808.jpg', (img) => {
+      this.oceanImg = img;
+    });
+  }
+
+  private isImgReady(img: HTMLImageElement | null): img is HTMLImageElement {
+    return Boolean(img && img.complete && img.naturalWidth > 0);
   }
 
   private createBirdState(): BirdState {
@@ -426,7 +460,7 @@ export class WindwardEngine {
     const rectH = parent ? parent.clientHeight : window.innerHeight;
     this.w = Math.max(320, rectW);
     this.h = Math.max(420, rectH);
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 3);
 
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
@@ -926,6 +960,8 @@ export class WindwardEngine {
     const desiredPalette = getPaletteAtProgress(this.skyProgress, this.mode);
     // Smooth live crossfade when switching Classic <-> Breeze on Title Screen
     this.currentPalette = blendPalettes(this.currentPalette, desiredPalette, Math.min(1, dt * 5.2));
+    const targetModeBlend = this.mode === 'breeze' ? 1 : 0;
+    this.modeBlend += (targetModeBlend - this.modeBlend) * Math.min(1, dt * 3.8);
     if (this.phase === 'TITLE' || this.phase === 'PLAYING') {
       this.emitHud(false);
     }
@@ -1209,28 +1245,37 @@ export class WindwardEngine {
 
   private updateBirdSecondaryMotion(dt: number, worldSpeed: number): void {
     const b = this.bird;
-    // Smooth wing animation: energetic power-stroke after flap, gentle rhythmic flutter while gliding
-    const baseRate = this.phase === 'READY' ? 9.5 : this.phase === 'TITLE' ? 7.2 : b.vy < 0 ? 18 : 6.2;
-    b.wingPhase += dt * (baseRate + b.wingFlapBoost * 10);
-    b.wingFlapBoost = Math.max(0, b.wingFlapBoost - dt * 3.1);
+    // Realistic aerodynamic wingbeat cadence: strong quick beats when climbing, relaxed rhythmic strokes gliding
+    const baseRate =
+      this.phase === 'READY'
+        ? 8.2
+        : this.phase === 'TITLE'
+          ? 6.4
+          : b.vy < -60 * this.scale
+            ? 14.5
+            : b.vy < 140 * this.scale
+              ? 6.8
+              : 4.4;
+    b.wingPhase += dt * (baseRate + b.wingFlapBoost * 11);
+    b.wingFlapBoost = Math.max(0, b.wingFlapBoost - dt * 2.65);
 
-    // Squash & stretch elastic spring return
-    b.squashX += (1 - b.squashX) * Math.min(1, dt * 13);
-    b.squashY += (1 - b.squashY) * Math.min(1, dt * 13);
+    // Subtle organic squash/stretch spring return
+    b.squashX += (1 - b.squashX) * Math.min(1, dt * 11);
+    b.squashY += (1 - b.squashY) * Math.min(1, dt * 11);
 
-    // Crest feather secondary lag
-    b.crestLag += (clamp(-b.vy * 0.0022, -0.8, 1.0) - b.crestLag) * Math.min(1, dt * 9);
+    // Crest & nape feather aerodynamic lag
+    b.crestLag += (clamp(-b.vy * 0.0024, -0.85, 1.05) - b.crestLag) * Math.min(1, dt * 8.5);
 
     // Shimmer fade
     if (b.shimmer > 0) {
       b.shimmer = Math.max(0, b.shimmer - dt * 0.9);
     }
 
-    // Smooth spring-damped tilt matched to buoyant velocity
+    // Smooth inertia-damped body pitch aligned naturally with flight path
     if (this.phase !== 'DYING' && this.phase !== 'GAME_OVER') {
-      const noseUp = clamp(b.vy / (390 * this.scale), -0.58, 0.85);
-      b.targetAngle = noseUp > 0 ? noseUp * 0.78 : noseUp * 0.62;
-      const turnRate = b.targetAngle < b.angle ? 14 : 6.8;
+      const noseUp = clamp(b.vy / (410 * this.scale), -0.54, 0.8);
+      b.targetAngle = noseUp > 0 ? noseUp * 0.72 : noseUp * 0.56;
+      const turnRate = b.targetAngle < b.angle ? 12.5 : 6.0;
       b.angle += (b.targetAngle - b.angle) * Math.min(1, dt * turnRate);
     }
 
@@ -1243,12 +1288,12 @@ export class WindwardEngine {
           b.blinkTimer = 2.6 + Math.random() * 3.2;
         } else {
           b.blinking = true;
-          b.blinkTimer = 0.11;
+          b.blinkTimer = 0.1;
         }
       }
     }
 
-    // Flowing tail ribbon trail points
+    // Delicate wingtip slipstream trail points
     const tailX = b.x - Math.cos(b.angle) * 20 * this.scale;
     const tailY = b.y - Math.sin(b.angle) * 20 * this.scale;
     if (this.phase === 'TITLE' || this.phase === 'READY' || this.phase === 'PLAYING') {
@@ -1256,12 +1301,12 @@ export class WindwardEngine {
       if (b.trailAccum >= 0.018) {
         b.trailAccum = 0;
         b.trail.unshift({ x: tailX, y: tailY, life: 1 });
-        if (b.trail.length > 22) b.trail.pop();
+        if (b.trail.length > 18) b.trail.pop();
       }
     }
     for (let i = b.trail.length - 1; i >= 0; i--) {
       b.trail[i].x -= worldSpeed * dt;
-      b.trail[i].life -= dt * 2.5;
+      b.trail[i].life -= dt * 2.8;
       if (b.trail[i].life <= 0) b.trail.splice(i, 1);
     }
   }
@@ -1349,6 +1394,8 @@ export class WindwardEngine {
 
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     // Decaying camera shake
     if (this.shakeTime > 0) {
@@ -1358,66 +1405,58 @@ export class WindwardEngine {
       ctx.translate(ox, oy);
     }
 
-    // 1. Sky gradient + sun/moon + stars + rays
+    // 1. Photorealistic 4K coastal sky, clouds & distant mountain panorama with time-of-day grading
     this.drawSky(ctx, pal);
 
-    // 2. High wispy clouds
-    this.drawClouds(ctx, pal, 0);
-
-    // 3. Distant wheeling gulls
+    // 2. Soft sunlit distant soaring gulls (zero harsh strokes)
     this.drawDistantBirds(ctx, pal);
 
-    // 4. Far mountain silhouettes
-    this.drawMountainRange(ctx, pal);
-
-    // 5. Lower fluffy cumulus clouds
-    this.drawClouds(ctx, pal, 1);
-
-    // 6. Midground coastal islands, cliff village & lighthouse
-    this.drawIslands(ctx, pal);
-
-    // 7. Horizon sea sheen + passing sailboats
+    // 3. Base animated photographic ocean surface & sunlit perspective glitter path
     this.drawBackSea(ctx, pal);
-    this.drawSailboats(ctx, pal);
 
-    // 8. Soft wind streaks for effortless speed feel
+    // 4. Delicate atmospheric wind streaks / pollen motes
     this.drawWindStreaks(ctx, pal);
 
-    // 9. Mediterranean aqueduct columns
+    // 5. Photorealistic weathered travertine limestone aqueduct columns
     for (const obs of this.obstacles) {
       this.drawColumnPair(ctx, obs, pal);
     }
 
-    // 10. Collectibles (Sun Coins)
+    // 6. Brushed-gold Sun Coin medallions
     for (const coin of this.coins) {
       this.drawCoin(ctx, coin, pal);
     }
 
-    // 11. Subtle bird shadow cast onto the water surface
+    // 7. Subtle soft bird shadow cast onto the water surface
     this.drawBirdWaterShadow(ctx);
 
-    // 12. Flowing tail ribbon + articulated Kingfisher
+    // 8. Soft slipstream wake + zero-outline photorealistic articulated Kingfisher
     this.drawBirdTrail(ctx);
     this.drawKingfisher(ctx);
 
-    // 13. Pooled particles, feathers & floating callouts
+    // 9. Atmospheric particles, tapered feathers & refined callouts
     this.drawParticles(ctx);
     this.drawFeathers(ctx);
     this.drawCallouts(ctx);
 
-    // 14. Foreground glistening waves with column reflections
+    // 10. Foreground undulating photographic ocean swells, reflections & lacy spray
     this.drawFrontSea(ctx, pal);
 
-    // 15. Subtle cold-press watercolor paper texture grain
-    if (this.textures.paperPattern) {
-      ctx.save();
-      ctx.globalAlpha = 0.24;
-      ctx.fillStyle = this.textures.paperPattern;
-      ctx.fillRect(-20, -20, this.w + 40, this.h + 40);
-      ctx.restore();
-    }
+    // 11. Subtle natural cinematic vignette for depth framing
+    const vig = ctx.createRadialGradient(
+      this.w * 0.5,
+      this.h * 0.48,
+      Math.min(this.w, this.h) * 0.42,
+      this.w * 0.5,
+      this.h * 0.5,
+      Math.hypot(this.w, this.h) * 0.62
+    );
+    vig.addColorStop(0, 'rgba(8, 18, 28, 0)');
+    vig.addColorStop(1, 'rgba(6, 16, 26, 0.24)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(-20, -20, this.w + 40, this.h + 40);
 
-    // 16. Brief crisp collision flash
+    // 12. Brief crisp collision flash
     if (this.flashAlpha > 0) {
       ctx.fillStyle = `rgba(255, 250, 240, ${this.flashAlpha.toFixed(3)})`;
       ctx.fillRect(-20, -20, this.w + 40, this.h + 40);
@@ -1426,7 +1465,47 @@ export class WindwardEngine {
     ctx.restore();
   }
 
+  private drawPhotoPanorama(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    horizonRatio: number,
+    scrollFactor: number,
+    alpha: number
+  ): void {
+    if (alpha <= 0.005) return;
+    // Scale photo so its exact horizon line sits right at this.seaY and fills full viewport height
+    const neededH = Math.max(this.seaY / horizonRatio, this.h + 24);
+    const scale = Math.max(neededH / img.naturalHeight, (this.w * 1.18) / img.naturalWidth);
+    const drawW = img.naturalWidth * scale;
+    const drawH = img.naturalHeight * scale;
+    const topY = this.seaY - drawH * horizonRatio;
+    const clampedTopY = Math.min(0, topY);
+    const pairW = drawW * 2;
+    const scroll = ((this.worldScroll * scrollFactor + this.elapsed * 2.8) % pairW + pairW) % pairW;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // Draw alternating normal + horizontally mirrored tiles for a seamless infinite 4K coast
+    const startX = -scroll - drawW;
+    for (let i = 0; i < 4; i++) {
+      const tx = startX + i * drawW;
+      if (tx + drawW < -24 || tx > this.w + 24) continue;
+      const mirror = Math.abs(Math.floor((tx + scroll) / drawW)) % 2 === 1;
+      if (mirror) {
+        ctx.save();
+        ctx.translate(tx + drawW, clampedTopY);
+        ctx.scale(-1, 1);
+        ctx.drawImage(img, 0, 0, drawW + 1, drawH);
+        ctx.restore();
+      } else {
+        ctx.drawImage(img, tx, clampedTopY, drawW + 1, drawH);
+      }
+    }
+    ctx.restore();
+  }
+
   private drawSky(ctx: CanvasRenderingContext2D, pal: SkyPalette): void {
+    // 1. Clean atmospheric gradient fallback underneath while 4K photos decode
     const grad = ctx.createLinearGradient(0, 0, 0, this.seaY);
     grad.addColorStop(0, rgbCss(pal.skyTop));
     grad.addColorStop(0.56, rgbCss(pal.skyMid));
@@ -1434,70 +1513,106 @@ export class WindwardEngine {
     ctx.fillStyle = grad;
     ctx.fillRect(-24, -24, this.w + 48, this.seaY + 34);
 
-    // Twinkling night/twilight stars
+    // 2. Seamless scrolling 4K photorealistic coastal backdrops (Classic <-> Breeze crossfade)
+    const hasClassic = this.isImgReady(this.classicSkyImg);
+    const hasBreeze = this.isImgReady(this.breezeSkyImg);
+    const bAlpha = clamp(this.modeBlend, 0, 1);
+    const cAlpha = 1 - bAlpha;
+
+    if (hasClassic && cAlpha > 0.005) {
+      this.drawPhotoPanorama(this.ctx, this.classicSkyImg!, 0.785, 0.016, cAlpha);
+    }
+    if (hasBreeze && bAlpha > 0.005) {
+      this.drawPhotoPanorama(this.ctx, this.breezeSkyImg!, 0.755, 0.014, bAlpha);
+    }
+
+    // 3. Subtle time-of-day atmospheric color grading so photos evolve naturally with score
+    const nightWeight = clamp(1 - pal.celestialAlpha, 0, 1);
+    if (nightWeight > 0.06 || pal.starAlpha > 0.02) {
+      ctx.save();
+      const gradeGrad = ctx.createLinearGradient(0, 0, 0, this.seaY);
+      gradeGrad.addColorStop(0, rgbCss(pal.skyTop, 0.22 + nightWeight * 0.56));
+      gradeGrad.addColorStop(0.62, rgbCss(pal.skyMid, 0.14 + nightWeight * 0.44));
+      gradeGrad.addColorStop(1, rgbCss(pal.skyBottom, 0.12 + nightWeight * 0.3));
+      ctx.fillStyle = gradeGrad;
+      ctx.fillRect(-24, -24, this.w + 48, this.seaY + 28);
+      ctx.restore();
+    } else if (this.skyProgress > 0.25) {
+      // Gentle golden-hour warmth wash over sunlit clouds
+      const goldenFactor = clamp(Math.sin(this.skyProgress * Math.PI * 0.5), 0, 1) * 0.2;
+      if (goldenFactor > 0.01) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'soft-light';
+        const warmGrad = ctx.createLinearGradient(0, 0, 0, this.seaY);
+        warmGrad.addColorStop(0, rgbCss(pal.skyMid, goldenFactor));
+        warmGrad.addColorStop(1, rgbCss(pal.sunHalo, goldenFactor * 1.4));
+        ctx.fillStyle = warmGrad;
+        ctx.fillRect(-24, -24, this.w + 48, this.seaY + 28);
+        ctx.restore();
+      }
+    }
+
+    // 4. Twinkling stars during twilight / moonlit night
     if (pal.starAlpha > 0.02) {
       ctx.save();
       for (const s of this.stars) {
         const twinkle = 0.55 + 0.45 * Math.sin(this.elapsed * s.speed + s.phase);
-        ctx.fillStyle = `rgba(255, 250, 236, ${(pal.starAlpha * twinkle).toFixed(3)})`;
+        ctx.fillStyle = `rgba(255, 250, 236, ${(pal.starAlpha * twinkle * 0.9).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(s.x * this.w, s.y * this.seaY, s.size, 0, Math.PI * 2);
+        ctx.arc(s.x * this.w, s.y * this.seaY * 0.82, s.size, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     }
 
-    // Sun / Crescent Moon positioned gracefully in the upper-right sky
-    const cx = this.w * 0.78;
-    const cy = this.seaY * 0.27;
-    const r = Math.min(this.w, this.h) * 0.055;
+    // 5. Delicate atmospheric sun glare & soft crepuscular rays aligned with photo light source
+    const sunX = this.w * (0.84 * cAlpha + 0.48 * bAlpha);
+    const sunY = this.seaY * (0.64 * cAlpha + 0.72 * bAlpha);
+    const r = Math.min(this.w, this.h) * 0.095;
 
-    // Soft atmospheric halo
-    const halo = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, r * 4.2);
-    halo.addColorStop(0, rgbCss(pal.sunHalo, 0.42));
-    halo.addColorStop(0.45, rgbCss(pal.sunHalo, 0.14));
-    halo.addColorStop(1, rgbCss(pal.sunHalo, 0));
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 4.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Subtle sunlit atmospheric shafts during daytime / golden hour
-    if (pal.celestialAlpha > 0.2) {
+    if (pal.celestialAlpha > 0.28) {
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(this.elapsed * 0.015);
-      ctx.fillStyle = rgbCss(pal.sunHalo, 0.055 * pal.celestialAlpha);
-      for (let i = 0; i < 6; i++) {
-        ctx.rotate(Math.PI / 3);
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(-r * 0.65, r * 9);
-        ctx.lineTo(r * 0.65, r * 9);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    if (pal.celestialAlpha > 0.18) {
-      ctx.fillStyle = rgbCss(pal.sunCore, Math.min(1, pal.celestialAlpha + 0.15));
+      ctx.globalCompositeOperation = 'screen';
+      const glare = ctx.createRadialGradient(sunX, sunY, r * 0.1, sunX, sunY, r * 3.8);
+      glare.addColorStop(0, `rgba(255, 245, 214, ${(0.22 * pal.celestialAlpha).toFixed(3)})`);
+      glare.addColorStop(0.35, rgbCss(pal.sunHalo, 0.12 * pal.celestialAlpha));
+      glare.addColorStop(1, rgbCss(pal.sunHalo, 0));
+      ctx.fillStyle = glare;
       ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.arc(sunX, sunY, r * 3.8, 0, Math.PI * 2);
       ctx.fill();
-    } else {
-      // Crisp carved crescent moon at night
+      ctx.restore();
+    } else if (pal.celestialAlpha <= 0.18) {
+      // Serene glowing crescent moon over the twilight ocean
+      const mx = this.w * 0.78;
+      const my = this.seaY * 0.25;
+      const mr = Math.min(this.w, this.h) * 0.045;
       ctx.save();
+      const mGlow = ctx.createRadialGradient(mx, my, mr * 0.4, mx, my, mr * 3.6);
+      mGlow.addColorStop(0, 'rgba(232, 240, 255, 0.34)');
+      mGlow.addColorStop(1, 'rgba(180, 205, 245, 0)');
+      ctx.fillStyle = mGlow;
+      ctx.beginPath();
+      ctx.arc(mx, my, mr * 3.6, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.fillStyle = rgbCss(pal.sunCore);
       ctx.beginPath();
-      ctx.arc(cx, cy, r * 0.9, 0, Math.PI * 2);
+      ctx.arc(mx, my, mr * 0.85, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = rgbCss(pal.skyTop);
       ctx.beginPath();
-      ctx.arc(cx + r * 0.38, cy - r * 0.2, r * 0.78, 0, Math.PI * 2);
+      ctx.arc(mx + mr * 0.34, my - mr * 0.18, mr * 0.74, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
+
+    // Soft atmospheric horizon mist separating distant mountains from foreground gameplay
+    const hMist = ctx.createLinearGradient(0, this.seaY - 56 * this.scale, 0, this.seaY + 4);
+    hMist.addColorStop(0, 'rgba(255, 250, 240, 0)');
+    hMist.addColorStop(1, rgbCss(pal.skyBottom, 0.26));
+    ctx.fillStyle = hMist;
+    ctx.fillRect(-24, this.seaY - 56 * this.scale, this.w + 48, 60 * this.scale);
   }
 
   private drawClouds(ctx: CanvasRenderingContext2D, pal: SkyPalette, layer: 0 | 1): void {
@@ -1584,18 +1699,24 @@ export class WindwardEngine {
 
   private drawDistantBirds(ctx: CanvasRenderingContext2D, pal: SkyPalette): void {
     ctx.save();
-    ctx.strokeStyle = rgbCss(pal.mountainMid, 0.52);
-    ctx.lineCap = 'round';
     for (const b of this.distantBirds) {
-      const y = b.yRatio * this.seaY + Math.sin(b.phase * 0.3) * 6;
-      const flap = Math.sin(b.phase) * 5.5 * b.scale * this.scale;
-      const span = 8 * b.scale * this.scale;
-      ctx.lineWidth = 1.6 * b.scale;
+      const y = b.yRatio * this.seaY * 0.85 + Math.sin(b.phase * 0.28) * 7 * this.scale;
+      // Asymmetric soaring gull stroke (glides gracefully between beats)
+      const beatRaw = Math.sin(b.phase);
+      const lift = beatRaw > 0 ? Math.pow(beatRaw, 0.75) : -Math.pow(-beatRaw, 1.35);
+      const span = 10 * b.scale * this.scale;
+      const wingY = lift * 5.2 * b.scale * this.scale;
+      const alpha = 0.24 + 0.18 * b.scale;
+
+      ctx.fillStyle = rgbCss(pal.mountainFar, alpha);
       ctx.beginPath();
-      ctx.moveTo(b.x - span, y - flap);
-      ctx.quadraticCurveTo(b.x - span * 0.4, y - flap * 0.8 - 2, b.x, y);
-      ctx.quadraticCurveTo(b.x + span * 0.4, y - flap * 0.8 - 2, b.x + span, y - flap);
-      ctx.stroke();
+      ctx.moveTo(b.x, y - 0.8 * b.scale);
+      ctx.quadraticCurveTo(b.x - span * 0.48, y - wingY - 2.2 * b.scale, b.x - span, y - wingY * 0.7);
+      ctx.quadraticCurveTo(b.x - span * 0.42, y - wingY * 0.45 + 0.8 * b.scale, b.x, y + 1.1 * b.scale);
+      ctx.quadraticCurveTo(b.x + span * 0.42, y - wingY * 0.45 + 0.8 * b.scale, b.x + span, y - wingY * 0.7);
+      ctx.quadraticCurveTo(b.x + span * 0.48, y - wingY - 2.2 * b.scale, b.x, y - 0.8 * b.scale);
+      ctx.closePath();
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -2210,86 +2331,126 @@ export class WindwardEngine {
     }
   }
 
-  private drawBackSea(ctx: CanvasRenderingContext2D, pal: SkyPalette): void {
-    const s = this.scale;
-    const seaH = this.h - this.seaY + 34;
+  private drawOceanPhotoSlices(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    startY: number,
+    height: number,
+    scrollBaseSpeed: number,
+    waveAmp: number,
+    sliceCount: number,
+    alpha: number,
+    phaseOffset: number
+  ): void {
+    const srcW = img.naturalWidth;
+    const srcH = img.naturalHeight;
+    // Focus source sampling across the rolling translucent water zone of the 4K photo
+    const sliceDstH = height / sliceCount;
+    const tileW = Math.max(this.w * 0.92, srcW * (height / (srcH * 0.48)) * 1.15);
+    const pairW = tileW * 2;
 
-    // 1. Multi-stop realistic ocean depth gradient (horizon sky reflection -> aquamarine -> deep sapphire)
-    const grad = ctx.createLinearGradient(0, this.seaY - 6, 0, this.h + 28);
-    grad.addColorStop(0, rgbCss(pal.skyBottom, 0.72));
-    grad.addColorStop(0.08, rgbCss(pal.seaHighlight));
-    grad.addColorStop(0.32, rgbCss(pal.seaMid));
-    grad.addColorStop(0.75, rgbCss(pal.seaDeep));
-    grad.addColorStop(1, 'rgba(6, 20, 34, 0.96)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(-24, this.seaY - 6, this.w + 48, seaH);
-
-    // 2. Soft horizon haze band seamlessly blending distant sky into water
-    const hGlow = ctx.createLinearGradient(0, this.seaY - 4, 0, this.seaY + 26 * s);
-    hGlow.addColorStop(0, rgbCss(pal.sunHalo, 0.34));
-    hGlow.addColorStop(0.5, rgbCss(pal.seaHighlight, 0.22));
-    hGlow.addColorStop(1, rgbCss(pal.seaMid, 0));
-    ctx.fillStyle = hGlow;
-    ctx.fillRect(-24, this.seaY - 4, this.w + 48, 30 * s);
-
-    // 3. Perspective-scaled distant wave facet bands (troughs & lit slopes)
     ctx.save();
-    for (let row = 0; row < 12; row++) {
-      const p = row / 11;
-      const depth = p * p; // perspective compression near horizon
-      const ry = this.seaY + 3 * s + depth * (seaH * 0.56);
-      const bandH = (1.1 + depth * 5.2) * s;
-      const speed = 0.012 + depth * 0.045;
-      const offset = (this.worldScroll * speed + this.elapsed * (10 + depth * 28)) % (160 * s);
+    ctx.globalAlpha = alpha;
+    for (let i = 0; i < sliceCount; i++) {
+      const t = i / sliceCount;
+      const depth = 0.25 + t * 0.75;
+      // Non-linear vertical sampling gives natural horizon-to-foreground wave perspective
+      const srcY = srcH * (0.04 + Math.pow(t, 0.85) * 0.82);
+      const srcBandH = Math.max(6, (srcH * 0.88) / sliceCount + 2);
+      const y = startY + i * sliceDstH;
+      const swayX =
+        Math.sin(this.elapsed * (1.25 + depth * 1.35) + i * 0.7 + phaseOffset) * waveAmp * (0.4 + t * 0.8);
+      const heaveY =
+        Math.cos(this.elapsed * (1.55 + depth * 1.1) + i * 0.9 + phaseOffset) * (waveAmp * 0.16) * (0.3 + t);
+      const rowScroll =
+        ((this.worldScroll * scrollBaseSpeed * depth + this.elapsed * (12 + depth * 36) + swayX) % pairW + pairW) %
+        pairW;
 
-      for (let x = -offset - 80 * s; x < this.w + 120 * s; x += (56 + depth * 72) * s) {
-        const waveVal = Math.sin(x * (0.04 - depth * 0.022) + row * 1.9 + this.elapsed * 1.5);
-        const wLen = (24 + depth * 64 + waveVal * 10) * s;
-        if (waveVal > 0.15) {
-          // Sunlit back-slope sheen
-          ctx.fillStyle = rgbCss(pal.seaHighlight, 0.12 + (1 - p) * 0.08);
-          ctx.beginPath();
-          ctx.ellipse(x, ry, wLen * 0.5, bandH * 0.42, 0, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (waveVal < -0.25) {
-          // Darker cool trough shadow
-          ctx.fillStyle = `rgba(6, 22, 38, ${(0.1 + depth * 0.14).toFixed(3)})`;
-          ctx.beginPath();
-          ctx.ellipse(x, ry + bandH * 0.35, wLen * 0.55, bandH * 0.45, 0, 0, Math.PI * 2);
-          ctx.fill();
+      const x0 = -rowScroll - tileW;
+      for (let k = 0; k < 4; k++) {
+        const dx = x0 + k * tileW;
+        if (dx + tileW < -24 || dx > this.w + 24) continue;
+        const mirror = k % 2 === 1;
+        if (mirror) {
+          ctx.save();
+          ctx.translate(dx + tileW, y + heaveY);
+          ctx.scale(-1, 1);
+          ctx.drawImage(img, 0, srcY, srcW, srcBandH, 0, 0, tileW + 2, sliceDstH + 2.4);
+          ctx.restore();
+        } else {
+          ctx.drawImage(img, 0, srcY, srcW, srcBandH, dx, y + heaveY, tileW + 2, sliceDstH + 2.4);
         }
       }
     }
     ctx.restore();
+  }
 
-    // 4. Authentic shimmering sun/moon glitter path fanning out in perspective
-    const sunX = this.w * 0.78;
+  private drawBackSea(ctx: CanvasRenderingContext2D, pal: SkyPalette): void {
+    const s = this.scale;
+    const seaH = this.h - this.seaY + 36;
+
+    // 1. Deep ocean gradient fallback beneath photographic waves
+    const grad = ctx.createLinearGradient(0, this.seaY - 4, 0, this.h + 28);
+    grad.addColorStop(0, rgbCss(pal.skyBottom, 0.85));
+    grad.addColorStop(0.12, rgbCss(pal.seaHighlight));
+    grad.addColorStop(0.42, rgbCss(pal.seaMid));
+    grad.addColorStop(1, rgbCss(pal.seaDeep));
+    ctx.fillStyle = grad;
+    ctx.fillRect(-24, this.seaY - 4, this.w + 48, seaH);
+
+    // 2. Real 4K photographic undulating ocean base surface
+    if (this.isImgReady(this.oceanImg)) {
+      this.drawOceanPhotoSlices(ctx, this.oceanImg, this.seaY - 2, seaH, 0.34, 8 * s, 26, 0.96, 0);
+
+      // Blend horizon smoothly into sky palette and apply time-of-day atmospheric grading
+      const nightWeight = clamp(1 - pal.celestialAlpha, 0, 1);
+      if (nightWeight > 0.08) {
+        ctx.fillStyle = rgbCss(pal.seaDeep, nightWeight * 0.62);
+        ctx.fillRect(-24, this.seaY - 2, this.w + 48, seaH);
+      } else if (this.modeBlend > 0.05) {
+        // Gentle aquamarine sea-mist tint in Breeze mode
+        ctx.fillStyle = rgbCss(pal.seaHighlight, this.modeBlend * 0.24);
+        ctx.fillRect(-24, this.seaY - 2, this.w + 48, seaH);
+      }
+    }
+
+    // 3. Soft horizon mist line seamlessly marrying distant photographic sea to foreground ocean
+    const hGlow = ctx.createLinearGradient(0, this.seaY - 6 * s, 0, this.seaY + 24 * s);
+    hGlow.addColorStop(0, rgbCss(pal.skyBottom, 0.42));
+    hGlow.addColorStop(0.38, rgbCss(pal.sunHalo, 0.2));
+    hGlow.addColorStop(1, rgbCss(pal.seaMid, 0));
+    ctx.fillStyle = hGlow;
+    ctx.fillRect(-24, this.seaY - 6 * s, this.w + 48, 30 * s);
+
+    // 4. Shimmering realistic sun/moon glitter path aligned with the sky photo's light source
+    const bAlpha = clamp(this.modeBlend, 0, 1);
+    const sunX = this.w * (0.84 * (1 - bAlpha) + 0.48 * bAlpha);
     ctx.save();
-    for (let i = 0; i < 38; i++) {
-      const t = i / 37;
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 36; i++) {
+      const t = i / 35;
       const depth = t * t;
-      const y = this.seaY + 2 * s + depth * Math.min(seaH * 0.85, 118 * s);
+      const y = this.seaY + 2 * s + depth * Math.min(seaH * 0.88, 122 * s);
       if (y > this.h) break;
-      const fanWidth = (28 + depth * 220) * s;
-      const wavePhase = this.elapsed * (2.6 + (i % 5) * 0.6) + i * 2.37;
-      const sx = sunX + Math.sin(i * 4.13 + this.elapsed * 0.7) * fanWidth * 0.48;
+      const fanWidth = (26 + depth * 240) * s;
+      const wavePhase = this.elapsed * (2.5 + (i % 5) * 0.55) + i * 2.13;
+      const sx = sunX + Math.sin(i * 4.17 + this.elapsed * 0.72) * fanWidth * 0.48;
       const shimmer = 0.5 + 0.5 * Math.sin(wavePhase);
-      if (shimmer < 0.22) continue;
+      if (shimmer < 0.28) continue;
 
-      const glintW = (8 + depth * 42) * shimmer * s;
-      const glintH = (1.1 + depth * 2.4) * s;
-      const alpha = (0.12 + shimmer * 0.58) * (1 - t * 0.55);
+      const glintW = (10 + depth * 46) * shimmer * s;
+      const glintH = (1 + depth * 2.1) * s;
+      const alpha = (0.1 + shimmer * 0.52) * (1 - t * 0.48);
 
       ctx.fillStyle = rgbCss(pal.sunCore, alpha);
       ctx.beginPath();
       ctx.ellipse(sx, y, glintW * 0.5, glintH * 0.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Tiny crisp diamond glint on brightest ripples
-      if (shimmer > 0.86 && i % 2 === 0) {
-        ctx.fillStyle = `rgba(255, 255, 248, ${(alpha * 0.9).toFixed(3)})`;
+      if (shimmer > 0.88 && i % 2 === 0) {
+        ctx.fillStyle = `rgba(255, 255, 248, ${(alpha * 0.95).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(sx, y, 1.3 * s + depth * 1.1 * s, 0, Math.PI * 2);
+        ctx.arc(sx, y, (1.1 + depth * 1.1) * s, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -2452,188 +2613,259 @@ export class WindwardEngine {
   ): void {
     if (h <= 0) return;
     const s = this.scale;
-    const capH = 22 * s;
-    const capOverhang = 8 * s;
+    const capH = 24 * s;
+    const capOverhang = 9 * s;
+    const capY = isTop ? y + h - capH : y;
+    const nightWeight = clamp(1 - pal.celestialAlpha, 0, 1);
 
     ctx.save();
 
-    // 1. Main limestone shaft gradient (sunlit left → shaded right)
-    const shaftGrad = ctx.createLinearGradient(x, 0, x + w, 0);
-    shaftGrad.addColorStop(0, rgbCss(pal.stoneLit));
-    shaftGrad.addColorStop(0.62, rgbCss(pal.stoneLit));
-    shaftGrad.addColorStop(0.84, rgbCss(pal.stoneShade));
-    shaftGrad.addColorStop(1, rgbCss(pal.stoneMortar));
-    ctx.fillStyle = shaftGrad;
+    // Subtle soft atmospheric depth shadow behind shaft so stone floats in 3D daylight
+    ctx.fillStyle = 'rgba(10, 22, 34, 0.22)';
+    ctx.fillRect(x + 5 * s, y, w, h);
+
+    // 1. Real 4K weathered travertine limestone masonry mapped seamlessly onto shaft
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+
+    if (this.isImgReady(this.limestoneImg)) {
+      const img = this.limestoneImg;
+      const tileW = Math.max(w * 2.15, 190 * s);
+      const tileH = tileW * (img.naturalHeight / img.naturalWidth);
+      const sxOff = -((obs.id * 47) % Math.max(1, tileW - w));
+      for (let ty = y - ((obs.id * 31) % Math.round(tileH)); ty < y + h; ty += tileH) {
+        ctx.drawImage(img, x + sxOff, ty, tileW, tileH + 1);
+      }
+    } else {
+      const fallbackGrad = ctx.createLinearGradient(x, 0, x + w, 0);
+      fallbackGrad.addColorStop(0, rgbCss(pal.stoneLit));
+      fallbackGrad.addColorStop(0.7, rgbCss(pal.stoneShade));
+      fallbackGrad.addColorStop(1, rgbCss(pal.stoneMortar));
+      ctx.fillStyle = fallbackGrad;
+      ctx.fillRect(x, y, w, h);
+    }
+
+    // Realistic cylindrical directional lighting (bright sunlit rim on right/sun side, deep ambient shadow opposite)
+    const sunOnRight = this.modeBlend < 0.65;
+    const cylGrad = ctx.createLinearGradient(x, 0, x + w, 0);
+    if (sunOnRight) {
+      cylGrad.addColorStop(0, 'rgba(14, 24, 34, 0.42)');
+      cylGrad.addColorStop(0.24, 'rgba(20, 30, 38, 0.14)');
+      cylGrad.addColorStop(0.66, 'rgba(255, 248, 232, 0.08)');
+      cylGrad.addColorStop(0.9, 'rgba(255, 240, 204, 0.24)');
+      cylGrad.addColorStop(1, 'rgba(18, 24, 32, 0.18)');
+    } else {
+      cylGrad.addColorStop(0, 'rgba(255, 244, 224, 0.2)');
+      cylGrad.addColorStop(0.35, 'rgba(255, 248, 236, 0.04)');
+      cylGrad.addColorStop(0.82, 'rgba(18, 28, 38, 0.22)');
+      cylGrad.addColorStop(1, 'rgba(12, 22, 34, 0.4)');
+    }
+    ctx.fillStyle = cylGrad;
     ctx.fillRect(x, y, w, h);
 
-    // Subtle limestone grain overlay
-    if (this.textures.stoneSpeckPattern) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, w, h);
-      ctx.clip();
-      ctx.fillStyle = this.textures.stoneSpeckPattern;
+    // Subtle atmospheric time-of-day color tint on stone
+    if (nightWeight > 0.05) {
+      ctx.fillStyle = rgbCss(pal.skyTop, nightWeight * 0.56);
       ctx.fillRect(x, y, w, h);
-      ctx.restore();
-    }
-
-    // Sunlit crisp left specular highlight edge
-    ctx.fillStyle = 'rgba(255, 251, 240, 0.28)';
-    ctx.fillRect(x + 2 * s, y, 4 * s, h);
-
-    // Carved ashlar stone masonry courses
-    const courseH = 30 * s;
-    ctx.strokeStyle = rgbCss(pal.stoneMortar, 0.34);
-    ctx.lineWidth = 1.2 * s;
-    const startCourse = Math.floor(y / courseH) * courseH;
-    for (let cy = startCourse; cy < y + h; cy += courseH) {
-      if (cy <= y + 4 || cy >= y + h - 4) continue;
-      ctx.beginPath();
-      ctx.moveTo(x, cy);
-      ctx.lineTo(x + w, cy);
-      ctx.stroke();
-
-      // Alternating vertical mortar joint
-      const rowIdx = Math.round(cy / courseH);
-      const jx = x + (rowIdx % 2 === 0 ? w * 0.34 : w * 0.66);
-      ctx.beginPath();
-      ctx.moveTo(jx, cy);
-      ctx.lineTo(jx, Math.min(cy + courseH, y + h));
-      ctx.stroke();
-    }
-
-    // Soft cast shadow immediately behind the capital lip
-    const capY = isTop ? y + h - capH : y;
-    const shadowGrad = isTop
-      ? ctx.createLinearGradient(0, capY - 12 * s, 0, capY)
-      : ctx.createLinearGradient(0, capY + capH, 0, capY + capH + 12 * s);
-    if (isTop) {
-      shadowGrad.addColorStop(0, 'rgba(30, 22, 16, 0)');
-      shadowGrad.addColorStop(1, 'rgba(30, 22, 16, 0.24)');
-      ctx.fillStyle = shadowGrad;
-      ctx.fillRect(x, capY - 12 * s, w, 12 * s);
     } else {
-      shadowGrad.addColorStop(0, 'rgba(30, 22, 16, 0.24)');
-      shadowGrad.addColorStop(1, 'rgba(30, 22, 16, 0)');
-      ctx.fillStyle = shadowGrad;
-      ctx.fillRect(x, capY + capH, w, 12 * s);
+      ctx.fillStyle = rgbCss(pal.stoneLit, 0.1);
+      ctx.fillRect(x, y, w, h);
     }
 
-    // Subtle crisp outline on shaft for effortless silhouette separation against clouds
-    ctx.strokeStyle = rgbCss(pal.stoneMortar, 0.45);
-    ctx.lineWidth = 1.4 * s;
-    ctx.strokeRect(x, y, w, h);
+    // Crisp sunlight rim line on sun-facing edge (zero black ink outline!)
+    const rimX = sunOnRight ? x + w - 2.5 * s : x + 0.5 * s;
+    ctx.fillStyle = `rgba(255, 246, 218, ${(0.42 * (1 - nightWeight * 0.65)).toFixed(3)})`;
+    ctx.fillRect(rimX, y, 2.2 * s, h);
 
-    // 2. Terracotta cornice capital
+    // Deep soft ambient occlusion shadow cast by cornice overhang
+    const aoGrad = isTop
+      ? ctx.createLinearGradient(0, capY - 22 * s, 0, capY)
+      : ctx.createLinearGradient(0, capY + capH, 0, capY + capH + 22 * s);
+    if (isTop) {
+      aoGrad.addColorStop(0, 'rgba(16, 14, 12, 0)');
+      aoGrad.addColorStop(1, 'rgba(16, 14, 12, 0.52)');
+      ctx.fillStyle = aoGrad;
+      ctx.fillRect(x, capY - 22 * s, w, 22 * s);
+    } else {
+      aoGrad.addColorStop(0, 'rgba(16, 14, 12, 0.52)');
+      aoGrad.addColorStop(1, 'rgba(16, 14, 12, 0)');
+      ctx.fillStyle = aoGrad;
+      ctx.fillRect(x, capY + capH, w, 22 * s);
+    }
+
+    // Soft sea-spray moisture darkening near waterline on lower columns
+    if (!isTop) {
+      const wetGrad = ctx.createLinearGradient(0, this.seaY - 34 * s, 0, this.seaY + 18);
+      wetGrad.addColorStop(0, 'rgba(18, 42, 48, 0)');
+      wetGrad.addColorStop(1, 'rgba(12, 34, 44, 0.42)');
+      ctx.fillStyle = wetGrad;
+      ctx.fillRect(x, this.seaY - 34 * s, w, 52 * s);
+    }
+    ctx.restore();
+
+    // 2. Sculpted weathered travertine cornice capital (no flat cartoon outlines)
     const cx = x - capOverhang;
     const cw = w + capOverhang * 2;
-    const capGrad = ctx.createLinearGradient(cx, 0, cx + cw, 0);
-    capGrad.addColorStop(0, rgbCss(pal.capLit));
-    capGrad.addColorStop(0.65, rgbCss(pal.capLit));
-    capGrad.addColorStop(1, rgbCss(pal.capShade));
-    ctx.fillStyle = capGrad;
+    ctx.save();
     ctx.beginPath();
-    ctx.roundRect(cx, capY, cw, capH, 4 * s);
-    ctx.fill();
+    ctx.roundRect(cx, capY, cw, capH, 3 * s);
+    ctx.clip();
 
-    // Sunlit bevel & weathered brass trim line across the cornice
-    ctx.fillStyle = 'rgba(255, 240, 220, 0.26)';
-    ctx.fillRect(cx + 3 * s, capY + 2 * s, cw - 6 * s, 3 * s);
-    ctx.fillStyle = rgbCss(pal.brass, 0.72);
-    const trimY = isTop ? capY + capH - 5 * s : capY + 2.5 * s;
-    ctx.fillRect(cx + 2 * s, trimY, cw - 4 * s, 2.5 * s);
-
-    // Decorative dentil notches
-    ctx.fillStyle = rgbCss(pal.capShade, 0.48);
-    const dY = isTop ? capY + 5 * s : capY + capH - 9 * s;
-    for (let dx = cx + 8 * s; dx < cx + cw - 10 * s; dx += 11 * s) {
-      ctx.fillRect(dx, dY, 5 * s, 4 * s);
+    if (this.isImgReady(this.limestoneImg)) {
+      ctx.drawImage(this.limestoneImg, cx, capY - 10 * s, cw * 1.4, cw * 0.9);
+    } else {
+      ctx.fillStyle = rgbCss(pal.capLit);
+      ctx.fillRect(cx, capY, cw, capH);
     }
 
-    ctx.strokeStyle = rgbCss(pal.capShade, 0.65);
-    ctx.lineWidth = 1.3 * s;
-    ctx.beginPath();
-    ctx.roundRect(cx, capY, cw, capH, 4 * s);
-    ctx.stroke();
+    // Warm terracotta weathered glaze + 3D cylindrical cornice shading
+    ctx.fillStyle = rgbCss(pal.capLit, 0.34);
+    ctx.fillRect(cx, capY, cw, capH);
 
-    // 3. Softly swaying hanging ivy vines
+    const capShade = ctx.createLinearGradient(cx, 0, cx + cw, 0);
+    capShade.addColorStop(0, 'rgba(14, 18, 24, 0.38)');
+    capShade.addColorStop(0.55, 'rgba(255, 244, 224, 0.08)');
+    capShade.addColorStop(0.88, 'rgba(255, 240, 206, 0.28)');
+    capShade.addColorStop(1, 'rgba(18, 22, 28, 0.24)');
+    ctx.fillStyle = capShade;
+    ctx.fillRect(cx, capY, cw, capH);
+
+    // Top & bottom beveled stone lip highlights/shadows for real architectural depth
+    const lipLightY = isTop ? capY + capH - 3.5 * s : capY;
+    const lipDarkY = isTop ? capY : capY + capH - 4 * s;
+    ctx.fillStyle = `rgba(255, 248, 228, ${(0.38 * (1 - nightWeight * 0.55)).toFixed(3)})`;
+    ctx.fillRect(cx, lipLightY, cw, 3.2 * s);
+    ctx.fillStyle = 'rgba(12, 14, 18, 0.42)';
+    ctx.fillRect(cx, lipDarkY, cw, 4 * s);
+
+    // Subtle recessed dentil moulding shadows
+    const dY = isTop ? capY + 5 * s : capY + capH - 10 * s;
+    for (let dx = cx + 7 * s; dx < cx + cw - 9 * s; dx += 11 * s) {
+      ctx.fillStyle = 'rgba(18, 16, 14, 0.28)';
+      ctx.fillRect(dx, dY, 5 * s, 5 * s);
+      ctx.fillStyle = 'rgba(255, 246, 226, 0.14)';
+      ctx.fillRect(dx + 5 * s, dY, 1.5 * s, 5 * s);
+    }
+
+    if (nightWeight > 0.05) {
+      ctx.fillStyle = rgbCss(pal.skyTop, nightWeight * 0.5);
+      ctx.fillRect(cx, capY, cw, capH);
+    }
+    ctx.restore();
+
+    // 3. Natural multi-tone swaying ivy tendrils (tapered sunlit leaves, zero flat ovals)
     const strands = isTop ? obs.ivyTop : obs.ivyBottom;
     const anchorY = isTop ? capY : capY + capH;
     const dir = isTop ? -1 : 1;
     for (const st of strands) {
       if (st.length > h * 0.78) continue;
-      const sway = Math.sin(this.elapsed * 2.1 + st.phase) * 5 * s;
+      const sway = Math.sin(this.elapsed * 1.9 + st.phase) * 5.2 * s;
       const sx = x + st.offsetX;
-      ctx.strokeStyle = rgbCss(pal.ivy, 0.86);
-      ctx.lineWidth = 1.8 * s;
+      ctx.strokeStyle = 'rgba(42, 62, 34, 0.78)';
+      ctx.lineWidth = 1.4 * s;
       ctx.beginPath();
       ctx.moveTo(sx, anchorY);
       ctx.quadraticCurveTo(sx + sway, anchorY + dir * st.length * 0.5, sx + sway * 1.4, anchorY + dir * st.length);
       ctx.stroke();
 
-      ctx.fillStyle = rgbCss(pal.ivy);
       for (let i = 1; i <= st.leaves; i++) {
         const lt = i / st.leaves;
         const lx = sx + sway * lt * 1.25;
         const ly = anchorY + dir * st.length * lt;
         const side = i % 2 === 0 ? 1 : -1;
+        const lSize = (4.5 - lt * 1.2) * s;
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(side * (0.48 + lt * 0.18));
+        ctx.fillStyle = i % 3 === 0 ? rgbCss(pal.ivy, 0.92) : 'rgba(62, 92, 46, 0.9)';
         ctx.beginPath();
-        ctx.ellipse(lx + side * 4 * s, ly, 4.2 * s, 2.4 * s, side * 0.45, 0, Math.PI * 2);
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(side * lSize * 0.65, -lSize * 0.55, side * lSize * 1.35, 0);
+        ctx.quadraticCurveTo(side * lSize * 0.65, lSize * 0.55, 0, 0);
         ctx.fill();
+        ctx.fillStyle = 'rgba(182, 206, 134, 0.34)';
+        ctx.beginPath();
+        ctx.moveTo(side * lSize * 0.2, -lSize * 0.12);
+        ctx.lineTo(side * lSize * 1.05, 0);
+        ctx.lineTo(side * lSize * 0.2, 0.08 * lSize);
+        ctx.fill();
+        ctx.restore();
       }
     }
 
     ctx.restore();
   }
 
-  private drawCoin(ctx: CanvasRenderingContext2D, coin: Coin, pal: SkyPalette): void {
-    const s = this.scale;
+  private drawCoin(ctx: CanvasRenderingContext2D, coin: Coin, _pal: SkyPalette): void {
     const scalePop = coin.collected ? 1 + coin.collectAnim * 0.9 : 1;
     const alpha = coin.collected ? Math.max(0, 1 - coin.collectAnim) : 1;
-    const spin = 0.42 + Math.abs(Math.cos(this.elapsed * 2.8 + coin.bobPhase)) * 0.58;
+    const spin = 0.36 + Math.abs(Math.cos(this.elapsed * 2.9 + coin.bobPhase)) * 0.64;
 
     ctx.save();
     ctx.translate(coin.x, coin.y);
     ctx.globalAlpha = alpha;
 
-    // Warm sunlit halo
-    const halo = ctx.createRadialGradient(0, 0, 2, 0, 0, coin.radius * 2.1);
-    halo.addColorStop(0, 'rgba(255, 224, 128, 0.48)');
-    halo.addColorStop(1, 'rgba(255, 224, 128, 0)');
+    // Soft optical sunlight bloom
+    const halo = ctx.createRadialGradient(0, 0, coin.radius * 0.2, 0, 0, coin.radius * 2.4);
+    halo.addColorStop(0, 'rgba(255, 224, 132, 0.44)');
+    halo.addColorStop(0.55, 'rgba(255, 212, 108, 0.14)');
+    halo.addColorStop(1, 'rgba(255, 212, 108, 0)');
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(0, 0, coin.radius * 2.1, 0, Math.PI * 2);
+    ctx.arc(0, 0, coin.radius * 2.4, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.scale(spin * scalePop, scalePop);
 
-    // Outer engraved brass disc
-    ctx.fillStyle = '#E6B445';
+    // Metallic rim thickness for realistic 3D coin bevel
+    const rimGrad = ctx.createLinearGradient(-coin.radius, -coin.radius, coin.radius, coin.radius);
+    rimGrad.addColorStop(0, '#FFF1B8');
+    rimGrad.addColorStop(0.35, '#D9A034');
+    rimGrad.addColorStop(0.7, '#996715');
+    rimGrad.addColorStop(1, '#F2C964');
+    ctx.fillStyle = rimGrad;
     ctx.beginPath();
     ctx.arc(0, 0, coin.radius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Inner bright gold face
-    ctx.fillStyle = '#FFE48E';
+    // Brushed antique gold inner face
+    const faceGrad = ctx.createRadialGradient(
+      -coin.radius * 0.28,
+      -coin.radius * 0.3,
+      coin.radius * 0.1,
+      0,
+      0,
+      coin.radius * 0.85
+    );
+    faceGrad.addColorStop(0, '#FFF4C8');
+    faceGrad.addColorStop(0.5, '#E3B044');
+    faceGrad.addColorStop(1, '#A46E1B');
+    ctx.fillStyle = faceGrad;
     ctx.beginPath();
-    ctx.arc(0, 0, coin.radius * 0.72, 0, Math.PI * 2);
+    ctx.arc(0, 0, coin.radius * 0.78, 0, Math.PI * 2);
     ctx.fill();
 
-    // Sunburst diamond emblem
-    ctx.fillStyle = '#B87C1A';
+    // Subtle embossed compass-star relief
+    ctx.fillStyle = 'rgba(130, 82, 14, 0.55)';
     ctx.beginPath();
-    ctx.moveTo(0, -coin.radius * 0.44);
-    ctx.lineTo(coin.radius * 0.3, 0);
-    ctx.lineTo(0, coin.radius * 0.44);
-    ctx.lineTo(-coin.radius * 0.3, 0);
+    ctx.moveTo(0, -coin.radius * 0.46);
+    ctx.lineTo(coin.radius * 0.18, -coin.radius * 0.12);
+    ctx.lineTo(coin.radius * 0.42, 0);
+    ctx.lineTo(coin.radius * 0.18, coin.radius * 0.12);
+    ctx.lineTo(0, coin.radius * 0.46);
+    ctx.lineTo(-coin.radius * 0.18, coin.radius * 0.12);
+    ctx.lineTo(-coin.radius * 0.42, 0);
+    ctx.lineTo(-coin.radius * 0.18, -coin.radius * 0.12);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = rgbCss(pal.stoneMortar, 0.55);
-    ctx.lineWidth = 1.4 * s;
+    // Specular glare sweep
+    ctx.fillStyle = 'rgba(255, 255, 240, 0.52)';
     ctx.beginPath();
-    ctx.arc(0, 0, coin.radius, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.ellipse(-coin.radius * 0.24, -coin.radius * 0.3, coin.radius * 0.36, coin.radius * 0.14, -0.55, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.restore();
   }
@@ -2656,16 +2888,15 @@ export class WindwardEngine {
 
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
     for (let i = 0; i < trail.length - 1; i++) {
       const p0 = trail[i];
       const p1 = trail[i + 1];
       const ratio = 1 - i / trail.length;
-      const alpha = ratio * Math.min(p0.life, 1) * (isGolden ? 0.62 : 0.36);
+      const alpha = ratio * Math.min(p0.life, 1) * (isGolden ? 0.34 : 0.14);
       ctx.strokeStyle = isGolden
-        ? `rgba(255, 224, 130, ${alpha.toFixed(3)})`
-        : `rgba(255, 251, 240, ${alpha.toFixed(3)})`;
-      ctx.lineWidth = (2 + ratio * 6.5) * this.scale;
+        ? `rgba(255, 232, 162, ${alpha.toFixed(3)})`
+        : `rgba(248, 252, 255, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = (1.2 + ratio * 3.8) * this.scale;
       ctx.beginPath();
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p1.x, p1.y);
@@ -2676,298 +2907,411 @@ export class WindwardEngine {
 
   private drawKingfisher(ctx: CanvasRenderingContext2D): void {
     const b = this.bird;
-    const s = this.scale * 1.1;
+    const s = this.scale * 1.15;
+
+    // Asymmetric aerodynamic wing-stroke waveform: fast forceful downstroke, tucked graceful recovery upstroke
+    const cycle = ((b.wingPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const phaseNorm = cycle / (Math.PI * 2);
+    // Downstroke occupies ~38% of cycle (snappy power), upstroke ~62% (smooth recovery)
+    let wingStroke = 0;
+    let featherSplay = 0;
+    if (phaseNorm < 0.38) {
+      const t = phaseNorm / 0.38;
+      wingStroke = Math.cos(t * Math.PI); // +1 (high) -> -1 (low power push)
+      featherSplay = Math.sin(t * Math.PI) * 0.95; // primary feathers fan wide on downstroke
+    } else {
+      const t = (phaseNorm - 0.38) / 0.62;
+      wingStroke = -Math.cos(t * Math.PI); // -1 -> +1 smooth return
+      featherSplay = (1 - Math.sin(t * Math.PI)) * 0.22; // sleek tucked fold on recovery
+    }
+
+    const boostAmp = 1 + b.wingFlapBoost * 0.55;
+    const isGliding = this.phase === 'PLAYING' && b.vy > 45 * this.scale && b.wingFlapBoost < 0.12;
+    const effStroke = isGliding ? wingStroke * 0.34 + 0.18 : wingStroke * boostAmp;
+    const wingAngle = -0.32 - effStroke * 0.72;
+    // Natural aerodynamic body heave counteracting wing downstroke lift
+    const bodyHeaveY = -effStroke * 2.2 * s;
 
     ctx.save();
-    ctx.translate(b.x, b.y);
+    ctx.translate(b.x, b.y + bodyHeaveY);
     ctx.rotate(b.angle);
     ctx.scale(b.squashX, b.squashY);
 
-    // Optional soft golden coin shimmer glow
+    // Optional soft sunlit shimmer after collecting a coin
     if (b.shimmer > 0.04) {
-      const glow = ctx.createRadialGradient(0, 0, 6 * s, 0, 0, 34 * s);
-      glow.addColorStop(0, `rgba(255, 224, 128, ${(b.shimmer * 0.45).toFixed(3)})`);
-      glow.addColorStop(1, 'rgba(255, 224, 128, 0)');
+      const glow = ctx.createRadialGradient(0, 0, 5 * s, 0, 0, 38 * s);
+      glow.addColorStop(0, `rgba(255, 228, 146, ${(b.shimmer * 0.42).toFixed(3)})`);
+      glow.addColorStop(1, 'rgba(255, 228, 146, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(0, 0, 34 * s, 0, Math.PI * 2);
+      ctx.arc(0, 0, 38 * s, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    const wingLift = Math.sin(b.wingPhase);
-    const wingAngle = -0.35 + wingLift * (0.72 + b.wingFlapBoost * 0.55);
-
-    // 1. Far wing silhouette (adds subtle 3D depth)
+    // 1. Far articulated wing (darker backlit depth layer with individual feather tips)
     ctx.save();
-    ctx.translate(2 * s, -4 * s);
-    ctx.rotate(wingAngle * 0.85 - 0.15);
-    ctx.fillStyle = '#0F4566';
+    ctx.translate(2 * s, -4.5 * s);
+    ctx.rotate(wingAngle * 0.88 - 0.22);
+    const farWingGrad = ctx.createLinearGradient(-4 * s, -16 * s, -22 * s, 2 * s);
+    farWingGrad.addColorStop(0, '#0C3D5C');
+    farWingGrad.addColorStop(0.55, '#082A42');
+    farWingGrad.addColorStop(1, '#041827');
+    ctx.fillStyle = farWingGrad;
     ctx.beginPath();
-    ctx.moveTo(-2 * s, 0);
-    ctx.quadraticCurveTo(-11 * s, -15 * s, -22 * s, -9 * s);
-    ctx.quadraticCurveTo(-13 * s, -1 * s, -2 * s, 3 * s);
+    ctx.moveTo(2 * s, 1 * s);
+    ctx.quadraticCurveTo(-8 * s, -16 * s, -25 * s, -12 * s);
+    ctx.quadraticCurveTo(-18 * s, -3 * s, -11 * s, 2 * s);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // 2. Twin tapered tail feathers
-    const tailFan = 0.06 + Math.max(0, -b.vy / (450 * this.scale)) * 0.12;
+    // 2. Layered tapered tail feathers (fan dynamically with lift)
+    const tailFan = 0.04 + Math.max(0, -b.vy / (420 * this.scale)) * 0.16;
     ctx.save();
-    ctx.translate(-14 * s, 2 * s);
-    ctx.rotate(-tailFan);
-    ctx.fillStyle = '#0F4566';
-    ctx.beginPath();
-    ctx.moveTo(0, -2 * s);
-    ctx.lineTo(-14 * s, -4 * s);
-    ctx.lineTo(-11 * s, 2.5 * s);
-    ctx.lineTo(0, 3 * s);
-    ctx.closePath();
-    ctx.fill();
-    ctx.rotate(tailFan * 1.9);
-    ctx.fillStyle = '#1D6B99';
-    ctx.beginPath();
-    ctx.moveTo(0, -1 * s);
-    ctx.lineTo(-16 * s, 2.5 * s);
-    ctx.lineTo(-10 * s, 5.5 * s);
-    ctx.lineTo(0, 3.5 * s);
-    ctx.closePath();
-    ctx.fill();
+    ctx.translate(-14.5 * s, 2.2 * s);
+    for (let tIdx = -1; tIdx <= 1; tIdx++) {
+      ctx.save();
+      ctx.rotate(tIdx * tailFan + (tIdx === 0 ? 0.02 : 0));
+      const tGrad = ctx.createLinearGradient(0, 0, -21 * s, 2 * s);
+      tGrad.addColorStop(0, tIdx === 0 ? '#186E9E' : '#0E486B');
+      tGrad.addColorStop(1, '#06263A');
+      ctx.fillStyle = tGrad;
+      ctx.beginPath();
+      ctx.moveTo(1 * s, -1.5 * s);
+      ctx.quadraticCurveTo(-11 * s, -2.6 * s + tIdx * 1.4 * s, -20 * s + Math.abs(tIdx) * 3 * s, tIdx * 2.2 * s);
+      ctx.quadraticCurveTo(-10 * s, 3.2 * s + tIdx * 1.4 * s, 1 * s, 2.4 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
 
-    // 3. Sculpted teardrop body (rich warm apricot breast + cobalt back)
-    ctx.fillStyle = '#E87F3A';
+    // 3. Soft realistic body plumage (ZERO cartoon ink outlines!)
+    const breastGrad = ctx.createRadialGradient(4 * s, 5.5 * s, 2 * s, 1 * s, 3 * s, 18 * s);
+    breastGrad.addColorStop(0, '#FFF6E8');
+    breastGrad.addColorStop(0.32, '#F0A464');
+    breastGrad.addColorStop(0.68, '#CC6328');
+    breastGrad.addColorStop(1, '#7D3212');
+    ctx.fillStyle = breastGrad;
     ctx.beginPath();
-    ctx.ellipse(0, 1.5 * s, 16.5 * s, 12.2 * s, -0.05, 0, Math.PI * 2);
+    ctx.ellipse(0, 1.8 * s, 17.2 * s, 11.4 * s, -0.06, 0, Math.PI * 2);
     ctx.fill();
 
-    // Soft cream throat & belly highlight
-    ctx.fillStyle = '#FDF4E3';
-    ctx.beginPath();
-    ctx.ellipse(4 * s, 6.2 * s, 10.5 * s, 5.8 * s, 0.08, 0, Math.PI * 2);
-    ctx.fill();
+    // Delicate feather-barb chest shading
+    ctx.fillStyle = 'rgba(255, 248, 232, 0.36)';
+    for (let f = 0; f < 5; f++) {
+      ctx.beginPath();
+      ctx.ellipse((7 - f * 3.1) * s, (7.4 - (f % 2) * 1.2) * s, 3.4 * s, 1.4 * s, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // Vivid cobalt-cerulean kingfisher mantle & head crown
-    ctx.fillStyle = '#1E70A0';
+    // Iridescent cobalt-cerulean kingfisher mantle & sleek aerodynamic head crown
+    const mantleGrad = ctx.createLinearGradient(-15 * s, -12 * s, 14 * s, 2 * s);
+    mantleGrad.addColorStop(0, '#0E3F63');
+    mantleGrad.addColorStop(0.42, '#1A73A8');
+    mantleGrad.addColorStop(0.75, '#29B2C9');
+    mantleGrad.addColorStop(1, '#0F5380');
+    ctx.fillStyle = mantleGrad;
     ctx.beginPath();
-    ctx.moveTo(-16 * s, 1.5 * s);
-    ctx.bezierCurveTo(-13 * s, -12 * s, 8 * s, -14.5 * s, 15.5 * s, -3 * s);
-    ctx.bezierCurveTo(6 * s, -1.5 * s, -4 * s, 1.5 * s, -16 * s, 1.5 * s);
+    ctx.moveTo(-17 * s, 1.5 * s);
+    ctx.bezierCurveTo(-12 * s, -12.8 * s, 9 * s, -14.2 * s, 16.2 * s, -3.2 * s);
+    ctx.bezierCurveTo(7.5 * s, -1.6 * s, -4.5 * s, 2.2 * s, -17 * s, 1.5 * s);
     ctx.closePath();
     ctx.fill();
 
-    // Turquoise iridescent upper wing stripe
-    ctx.fillStyle = '#36B0C9';
+    // Shimmering electric cyan dorsal crest sheen
+    const sheenGrad = ctx.createLinearGradient(-10 * s, -9 * s, 12 * s, -3 * s);
+    sheenGrad.addColorStop(0, 'rgba(64, 214, 224, 0)');
+    sheenGrad.addColorStop(0.45, 'rgba(92, 236, 242, 0.62)');
+    sheenGrad.addColorStop(1, 'rgba(42, 164, 198, 0.1)');
+    ctx.fillStyle = sheenGrad;
     ctx.beginPath();
-    ctx.moveTo(-12 * s, -2.5 * s);
-    ctx.quadraticCurveTo(0, -9.8 * s, 11 * s, -4.5 * s);
-    ctx.quadraticCurveTo(1 * s, -3 * s, -12 * s, -2.5 * s);
+    ctx.moveTo(-13 * s, -1.5 * s);
+    ctx.quadraticCurveTo(0, -10.5 * s, 13 * s, -4.5 * s);
+    ctx.quadraticCurveTo(0, -2.6 * s, -13 * s, -1.5 * s);
     ctx.closePath();
     ctx.fill();
 
-    // Sunlit top rim highlight
-    ctx.strokeStyle = 'rgba(255, 250, 232, 0.55)';
-    ctx.lineWidth = 1.6 * s;
-    ctx.beginPath();
-    ctx.arc(3 * s, -1 * s, 11 * s, -Math.PI * 0.78, -Math.PI * 0.18);
-    ctx.stroke();
-
-    // Expressive crown crest feathers (secondary vertical lag!)
-    ctx.save();
-    ctx.translate(4 * s, -10.5 * s);
-    ctx.rotate(-0.22 + b.crestLag * 0.24);
-    ctx.fillStyle = '#1B618C';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-9 * s, -5 * s);
-    ctx.lineTo(-5 * s, 1 * s);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    // Cheek apricot patch
-    ctx.fillStyle = '#F0944D';
-    ctx.beginPath();
-    ctx.ellipse(9 * s, 1.5 * s, 4.2 * s, 2.8 * s, 0.1, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp outer contour for unmistakable figure-ground pop
-    ctx.strokeStyle = '#122E44';
-    ctx.lineWidth = 1.6 * s;
-    ctx.beginPath();
-    ctx.ellipse(0, 1.5 * s, 16.5 * s, 12.2 * s, -0.05, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 4. Sculpted Kingfisher beak (coral-amber with dark rim & glint)
-    ctx.fillStyle = '#D95E38';
-    ctx.beginPath();
-    ctx.moveTo(14.5 * s, -4 * s);
-    ctx.lineTo(27.5 * s, -1 * s);
-    ctx.lineTo(14.5 * s, 2.5 * s);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#F38B5A';
-    ctx.beginPath();
-    ctx.moveTo(14.5 * s, -4 * s);
-    ctx.lineTo(27.5 * s, -1 * s);
-    ctx.lineTo(14.5 * s, -0.8 * s);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#4A2418';
+    // Warm backlit golden sunlight rim across crown & neck
+    ctx.strokeStyle = 'rgba(255, 244, 206, 0.52)';
     ctx.lineWidth = 1.2 * s;
     ctx.beginPath();
-    ctx.moveTo(14.5 * s, -4 * s);
-    ctx.lineTo(27.5 * s, -1 * s);
-    ctx.lineTo(14.5 * s, 2.5 * s);
-    ctx.closePath();
+    ctx.arc(3 * s, -0.8 * s, 11.4 * s, -Math.PI * 0.78, -Math.PI * 0.16);
     ctx.stroke();
 
-    // 5. Expressive eye (blinks gently / stunned × on collision)
-    const ex = 10 * s;
+    // Expressive nape crest feathers lagging naturally with airspeed
+    ctx.save();
+    ctx.translate(3.5 * s, -10.6 * s);
+    ctx.rotate(-0.2 + b.crestLag * 0.28);
+    ctx.fillStyle = '#16608C';
+    ctx.beginPath();
+    ctx.moveTo(1 * s, 1 * s);
+    ctx.quadraticCurveTo(-5 * s, -5.2 * s, -10.5 * s, -3.5 * s);
+    ctx.quadraticCurveTo(-6 * s, 0.5 * s, 1 * s, 1 * s);
+    ctx.fill();
+    ctx.restore();
+
+    // Subtle ear-covert chestnut & cream throat patch (authentic common kingfisher markings)
+    ctx.fillStyle = '#E68A47';
+    ctx.beginPath();
+    ctx.ellipse(9.5 * s, 1.2 * s, 4.4 * s, 2.4 * s, 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 248, 238, 0.85)';
+    ctx.beginPath();
+    ctx.ellipse(9.2 * s, 4.4 * s, 3.8 * s, 1.8 * s, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4. Sleek tapering realistic Kingfisher bill (dark slate-black upper ridge, warm amber lower base)
+    const upperBill = ctx.createLinearGradient(14 * s, -4 * s, 29 * s, -0.8 * s);
+    upperBill.addColorStop(0, '#2F363D');
+    upperBill.addColorStop(0.6, '#1B2026');
+    upperBill.addColorStop(1, '#0F1317');
+    ctx.fillStyle = upperBill;
+    ctx.beginPath();
+    ctx.moveTo(14.2 * s, -3.9 * s);
+    ctx.lineTo(29.2 * s, -0.8 * s);
+    ctx.lineTo(14.2 * s, -0.3 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    const lowerBill = ctx.createLinearGradient(14 * s, -0.3 * s, 28 * s, 2 * s);
+    lowerBill.addColorStop(0, '#C95A2E');
+    lowerBill.addColorStop(0.45, '#5C3022');
+    lowerBill.addColorStop(1, '#14171A');
+    ctx.fillStyle = lowerBill;
+    ctx.beginPath();
+    ctx.moveTo(14.2 * s, -0.3 * s);
+    ctx.lineTo(29.2 * s, -0.8 * s);
+    ctx.lineTo(14.2 * s, 2.2 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Specular sunlight edge gleaming along culmen ridge of bill
+    ctx.strokeStyle = 'rgba(255, 250, 235, 0.42)';
+    ctx.lineWidth = 0.85 * s;
+    ctx.beginPath();
+    ctx.moveTo(15 * s, -3.2 * s);
+    ctx.lineTo(27.5 * s, -0.9 * s);
+    ctx.stroke();
+
+    // 5. Realistic glossy obsidian eye with curved sky reflection catchlight
+    const ex = 10.6 * s;
     const ey = -4 * s;
     if (b.stunned) {
-      ctx.strokeStyle = '#0F2233';
-      ctx.lineWidth = 1.9 * s;
+      ctx.strokeStyle = 'rgba(14, 24, 34, 0.9)';
+      ctx.lineWidth = 1.6 * s;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(ex - 2.6 * s, ey - 2.6 * s);
-      ctx.lineTo(ex + 2.6 * s, ey + 2.6 * s);
-      ctx.moveTo(ex + 2.6 * s, ey - 2.6 * s);
-      ctx.lineTo(ex - 2.6 * s, ey + 2.6 * s);
+      ctx.moveTo(ex - 2.3 * s, ey - 2.3 * s);
+      ctx.lineTo(ex + 2.3 * s, ey + 2.3 * s);
+      ctx.moveTo(ex + 2.3 * s, ey - 2.3 * s);
+      ctx.lineTo(ex - 2.3 * s, ey + 2.3 * s);
       ctx.stroke();
     } else if (b.blinking) {
-      ctx.strokeStyle = '#0F2233';
-      ctx.lineWidth = 1.8 * s;
+      ctx.strokeStyle = '#0D2233';
+      ctx.lineWidth = 1.5 * s;
       ctx.beginPath();
-      ctx.moveTo(ex - 2.8 * s, ey);
-      ctx.lineTo(ex + 2.8 * s, ey + 0.4 * s);
+      ctx.moveTo(ex - 2.4 * s, ey + 0.1 * s);
+      ctx.lineTo(ex + 2.4 * s, ey + 0.4 * s);
       ctx.stroke();
     } else {
-      ctx.fillStyle = '#FFFDF7';
+      // Subtle feathered eye socket shadow
+      ctx.fillStyle = 'rgba(8, 22, 34, 0.55)';
       ctx.beginPath();
-      ctx.arc(ex, ey, 3.6 * s, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 3.2 * s, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#0D2131';
+      // Glossy dark iris
+      const eyeGrad = ctx.createRadialGradient(ex - 0.6 * s, ey - 0.8 * s, 0.3 * s, ex, ey, 2.5 * s);
+      eyeGrad.addColorStop(0, '#2B3E4D');
+      eyeGrad.addColorStop(0.65, '#070E14');
+      eyeGrad.addColorStop(1, '#03070B');
+      ctx.fillStyle = eyeGrad;
       ctx.beginPath();
-      ctx.arc(ex + 0.8 * s, ey, 2.1 * s, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 2.55 * s, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
+      // Sky highlight catchlight
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
       ctx.beginPath();
-      ctx.arc(ex + 1.4 * s, ey - 1 * s, 0.9 * s, 0, Math.PI * 2);
+      ctx.arc(ex + 0.9 * s, ey - 0.95 * s, 0.85 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(182, 232, 255, 0.48)';
+      ctx.beginPath();
+      ctx.arc(ex - 0.8 * s, ey + 1 * s, 0.45 * s, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 6. Articulated foreground wing (multi-feather curve)
+    // Soft ambient occlusion shadow beneath wing shoulder joint
+    ctx.fillStyle = 'rgba(8, 20, 32, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(-2 * s, 1.5 * s, 10 * s, 4.5 * s, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 6. Articulated foreground wing with 7 individual flexing primary/secondary feathers + motion blur
     ctx.save();
-    ctx.translate(-1 * s, -0.5 * s);
+    ctx.translate(-1.2 * s, -1.2 * s);
     ctx.rotate(wingAngle);
-    ctx.fillStyle = '#15547A';
+
+    // Subtle motion-blur feather sweep on snappy downstrokes
+    if (phaseNorm < 0.36 && (b.wingFlapBoost > 0.14 || b.vy < -30 * this.scale)) {
+      ctx.save();
+      ctx.rotate(-0.24);
+      ctx.globalAlpha = 0.22 + b.wingFlapBoost * 0.18;
+      ctx.fillStyle = '#2BB5CE';
+      ctx.beginPath();
+      ctx.moveTo(2 * s, -1 * s);
+      ctx.quadraticCurveTo(-12 * s, -22 * s, -28 * s, -14 * s);
+      ctx.quadraticCurveTo(-18 * s, -4 * s, -6 * s, 2 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Individual overlapping primary & secondary flight feathers fanning apart on downstroke
+    const featherCount = 7;
+    for (let i = 0; i < featherCount; i++) {
+      const ft = i / (featherCount - 1);
+      const fanAngle = -0.34 + ft * (0.58 + featherSplay * 0.28);
+      const fLen = (27 - ft * 9.5) * s;
+      const fWidth = (3.4 - ft * 0.65) * s;
+      ctx.save();
+      ctx.rotate(fanAngle);
+      const fGrad = ctx.createLinearGradient(0, 0, -fLen, 0);
+      fGrad.addColorStop(0, '#1B7BA8');
+      fGrad.addColorStop(0.5, '#0F4F76');
+      fGrad.addColorStop(1, '#07273C');
+      ctx.fillStyle = fGrad;
+      ctx.beginPath();
+      ctx.moveTo(2 * s, -fWidth * 0.45);
+      ctx.quadraticCurveTo(-fLen * 0.55, -fWidth * 0.95, -fLen, -fWidth * 0.12);
+      ctx.quadraticCurveTo(-fLen * 0.58, fWidth * 0.72, 2 * s, fWidth * 0.45);
+      ctx.closePath();
+      ctx.fill();
+
+      // Delicate sunlit leading edge sheen on primary tips
+      if (i < 4) {
+        ctx.strokeStyle = 'rgba(130, 232, 248, 0.26)';
+        ctx.lineWidth = 0.7 * s;
+        ctx.beginPath();
+        ctx.moveTo(-fLen * 0.25, -fWidth * 0.5);
+        ctx.lineTo(-fLen * 0.92, -fWidth * 0.15);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Iridescent turquoise upper wing covert mantle covering feather bases
+    const covGrad = ctx.createLinearGradient(4 * s, -6 * s, -16 * s, 2 * s);
+    covGrad.addColorStop(0, '#44D8DE');
+    covGrad.addColorStop(0.5, '#1D94B8');
+    covGrad.addColorStop(1, '#0F5278');
+    ctx.fillStyle = covGrad;
     ctx.beginPath();
-    ctx.moveTo(4 * s, -1 * s);
-    ctx.quadraticCurveTo(-8 * s, -17 * s, -22 * s, -10 * s);
-    ctx.quadraticCurveTo(-18 * s, -2 * s, -11 * s, 3 * s);
-    ctx.quadraticCurveTo(-2 * s, 5 * s, 4 * s, -1 * s);
+    ctx.moveTo(4.5 * s, -1.2 * s);
+    ctx.quadraticCurveTo(-6 * s, -11.5 * s, -16.5 * s, -6.2 * s);
+    ctx.quadraticCurveTo(-11.5 * s, 1.8 * s, 4.5 * s, -1.2 * s);
     ctx.closePath();
     ctx.fill();
 
-    // Iridescent turquoise wing covert highlight
-    ctx.fillStyle = '#3EC1D3';
+    // Sunlit leading-edge rim highlight
+    ctx.strokeStyle = 'rgba(255, 248, 224, 0.55)';
+    ctx.lineWidth = 1.1 * s;
     ctx.beginPath();
-    ctx.moveTo(3 * s, -1 * s);
-    ctx.quadraticCurveTo(-6 * s, -11 * s, -16 * s, -6 * s);
-    ctx.quadraticCurveTo(-10 * s, -1 * s, 3 * s, -1 * s);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = '#102A3E';
-    ctx.lineWidth = 1.4 * s;
-    ctx.beginPath();
-    ctx.moveTo(4 * s, -1 * s);
-    ctx.quadraticCurveTo(-8 * s, -17 * s, -22 * s, -10 * s);
-    ctx.quadraticCurveTo(-18 * s, -2 * s, -11 * s, 3 * s);
-    ctx.quadraticCurveTo(-2 * s, 5 * s, 4 * s, -1 * s);
-    ctx.closePath();
+    ctx.moveTo(3.5 * s, -1.5 * s);
+    ctx.quadraticCurveTo(-5 * s, -10.8 * s, -15.5 * s, -6 * s);
     ctx.stroke();
-    ctx.restore();
 
+    ctx.restore();
     ctx.restore();
   }
 
   private drawFrontSea(ctx: CanvasRenderingContext2D, pal: SkyPalette): void {
     const s = this.scale;
-    const seaH = this.h - this.seaY + 30;
+    const seaH = this.h - this.seaY + 34;
 
-    // 1. Rippling sliced reflections of aqueduct columns across the water surface
+    // 1. Rippling sliced water reflections of the weathered travertine columns
     ctx.save();
     ctx.beginPath();
     ctx.rect(-20, this.seaY, this.w + 40, seaH);
     ctx.clip();
 
-    const sliceH = 3.5 * s;
+    const sliceH = 3.2 * s;
     for (const obs of this.obstacles) {
       if (obs.x + obs.width < -40 || obs.x > this.w + 40) continue;
-      const maxRefl = Math.min(seaH, 68 * s);
+      const maxRefl = Math.min(seaH, 72 * s);
       for (let ry = 2 * s; ry < maxRefl; ry += sliceH) {
         const depthT = ry / maxRefl;
         const wobble =
-          Math.sin(ry * 0.24 + this.elapsed * 3.8 + obs.id) * (2.5 + depthT * 7) * s +
-          Math.cos(ry * 0.13 - this.elapsed * 2.1) * 2 * s;
-        const alpha = (1 - depthT) * 0.24;
+          Math.sin(ry * 0.25 + this.elapsed * 3.9 + obs.id) * (2.4 + depthT * 8.5) * s +
+          Math.cos(ry * 0.12 - this.elapsed * 2.2) * 2.2 * s;
+        const alpha = (1 - depthT) * 0.2;
         ctx.fillStyle = rgbCss(pal.stoneLit, alpha);
-        ctx.fillRect(obs.x + wobble, this.seaY + ry, obs.width * 0.62, sliceH * 0.85);
-        ctx.fillStyle = rgbCss(pal.stoneMortar, alpha * 0.9);
-        ctx.fillRect(obs.x + obs.width * 0.62 + wobble, this.seaY + ry, obs.width * 0.38, sliceH * 0.85);
+        ctx.fillRect(obs.x + wobble, this.seaY + ry, obs.width * 0.65, sliceH * 0.85);
+        ctx.fillStyle = rgbCss(pal.stoneMortar, alpha * 0.85);
+        ctx.fillRect(obs.x + obs.width * 0.65 + wobble, this.seaY + ry, obs.width * 0.35, sliceH * 0.85);
       }
     }
-    ctx.restore();
 
-    // 2. Five overlapping surging ocean swells + breaking curling wave crests
-    const waveMult = this.mode === 'breeze' ? 0.88 : 1.15;
-    this.drawOceanSwell(ctx, this.seaY + 4 * s, 5.2 * s * waveMult, 0.018, 1.05, pal, 0.32, 0.55);
-    this.drawOceanSwell(ctx, this.seaY + 14 * s, 7.6 * s * waveMult, 0.0145, 1.38, pal, 0.5, 0.68);
-    this.drawBreakingWaveRow(ctx, this.seaY + 16 * s, 260 * s, 18 * s * waveMult, 0.72, 0.55, pal, 0.62);
+    // 2. Foreground undulating translucent photographic wave swell overlay (counter-parallax motion!)
+    if (this.isImgReady(this.oceanImg)) {
+      const waveMult = this.mode === 'breeze' ? 0.72 : 1.08;
+      this.drawOceanPhotoSlices(ctx, this.oceanImg, this.seaY + 4 * s, seaH * 0.96, 0.72, 13 * s * waveMult, 20, 0.56, 2.3);
 
-    this.drawOceanSwell(ctx, this.seaY + 28 * s, 9.8 * s * waveMult, 0.0112, 1.72, pal, 0.7, 0.78);
-    this.drawBreakingWaveRow(ctx, this.seaY + 34 * s, 320 * s, 23 * s * waveMult, 1.02, 0.78, pal, 0.84);
+      // Subtle emerald subsurface translucency surging beneath rolling foreground swells
+      ctx.globalCompositeOperation = 'screen';
+      for (let i = 0; i < 4; i++) {
+        const swellY = this.seaY + (18 + i * 21) * s;
+        if (swellY > this.h + 12) break;
+        const span = this.w + 300 * s;
+        const sx =
+          ((i * 290 * s - this.worldScroll * (0.58 + i * 0.16) - this.elapsed * (32 + i * 16)) % span + span) % span -
+          150 * s;
+        const crestGlow = ctx.createRadialGradient(sx, swellY, 4 * s, sx, swellY, 120 * s);
+        crestGlow.addColorStop(0, rgbCss(pal.seaHighlight, 0.18));
+        crestGlow.addColorStop(1, rgbCss(pal.seaHighlight, 0));
+        ctx.fillStyle = crestGlow;
+        ctx.beginPath();
+        ctx.ellipse(sx, swellY, 125 * s, 14 * s, -0.02, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    } else {
+      const waveMult = this.mode === 'breeze' ? 0.88 : 1.15;
+      this.drawOceanSwell(ctx, this.seaY + 6 * s, 5.2 * s * waveMult, 0.018, 1.05, pal, 0.34, 0.58);
+      this.drawOceanSwell(ctx, this.seaY + 24 * s, 8.6 * s * waveMult, 0.012, 1.55, pal, 0.62, 0.76);
+    }
 
-    this.drawOceanSwell(ctx, this.seaY + 46 * s, 11.8 * s * waveMult, 0.0086, 2.08, pal, 0.88, 0.86);
-    this.drawOceanSwell(ctx, this.seaY + 68 * s, 13.5 * s * waveMult, 0.0068, 2.45, pal, 0.98, 0.92);
-
-    // 3. Soft dancing subsurface light caustics, whitewash lace & drifting sea-spray mist
-    ctx.save();
-    for (let i = 0; i < 18; i++) {
+    // 3. Soft lacy whitewater foam wisps & delicate coastal mist hovering along wave line
+    for (let i = 0; i < 16; i++) {
       const layerT = (i % 3) / 2;
-      const baseSpeed = 0.5 + layerT * 0.72;
-      const span = this.w + 200 * s;
+      const baseSpeed = 0.52 + layerT * 0.72;
+      const span = this.w + 220 * s;
       const fx =
-        ((i * 157 * s - this.worldScroll * baseSpeed - this.elapsed * (18 + layerT * 28)) % span + span) % span -
-        100 * s;
+        ((i * 173 * s - this.worldScroll * baseSpeed - this.elapsed * (22 + layerT * 28)) % span + span) % span -
+        110 * s;
       const fy =
-        this.seaY + (10 + i * 4.6) * s + Math.sin(fx * 0.02 + this.elapsed * 2.3 + i) * (4 + layerT * 3.5) * s;
+        this.seaY + (12 + i * 5.2) * s + Math.sin(fx * 0.018 + this.elapsed * 2.2 + i) * (4 + layerT * 3.5) * s;
       if (fy > this.h - 2) continue;
-      const wLen = (24 + (i % 4) * 16 + layerT * 22) * s;
-      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 2.6 + i * 1.7);
+      const wLen = (28 + (i % 4) * 18 + layerT * 26) * s;
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 2.4 + i * 1.9);
 
-      // Subtle translucent cyan subsurface glint beneath wave face
-      ctx.fillStyle = rgbCss(pal.seaHighlight, 0.16 * pulse);
+      const foamMist = ctx.createRadialGradient(fx, fy, 1, fx, fy, wLen * 0.55);
+      foamMist.addColorStop(0, rgbCss(pal.foam, (0.24 + layerT * 0.22) * (0.6 + 0.4 * pulse)));
+      foamMist.addColorStop(1, rgbCss(pal.foam, 0));
+      ctx.fillStyle = foamMist;
       ctx.beginPath();
-      ctx.ellipse(fx, fy + 2.8 * s, wLen * 0.6, 3.6 * s, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Delicate lacy foam filament stretching behind crest
-      ctx.fillStyle = rgbCss(pal.foam, (0.28 + layerT * 0.34) * (0.62 + 0.38 * pulse));
-      ctx.beginPath();
-      ctx.ellipse(fx, fy, wLen * 0.48, (1.1 + layerT * 1.1) * s, -0.02, 0, Math.PI * 2);
+      ctx.ellipse(fx, fy, wLen * 0.55, (1.8 + layerT * 1.8) * s, -0.02, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Soft sea-spray mist hovering faintly right above the active breaking wave line
-    const sprayGrad = ctx.createLinearGradient(0, this.seaY - 12 * s, 0, this.seaY + 26 * s);
+    ctx.restore();
+
+    // Subtle atmospheric sea-spray sheen right along the breaking waterline
+    const sprayGrad = ctx.createLinearGradient(0, this.seaY - 14 * s, 0, this.seaY + 24 * s);
     sprayGrad.addColorStop(0, rgbCss(pal.foam, 0));
-    sprayGrad.addColorStop(0.55, rgbCss(pal.foam, 0.08));
+    sprayGrad.addColorStop(0.55, rgbCss(pal.foam, 0.075));
     sprayGrad.addColorStop(1, rgbCss(pal.foam, 0));
     ctx.fillStyle = sprayGrad;
-    ctx.fillRect(-16, this.seaY - 12 * s, this.w + 32, 38 * s);
-    ctx.restore();
+    ctx.fillRect(-16, this.seaY - 14 * s, this.w + 32, 38 * s);
   }
 
   private drawBreakingWaveRow(
@@ -3167,10 +3511,20 @@ export class WindwardEngine {
         ctx.lineTo(-p.size * 0.5, 0);
         ctx.closePath();
         ctx.fill();
+      } else if (p.kind === 'puff') {
+        const r = p.size * (1.55 - t * 0.45);
+        const pg = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r);
+        pg.addColorStop(0, p.color);
+        pg.addColorStop(1, 'rgba(255, 252, 244, 0)');
+        ctx.globalAlpha = t * 0.55;
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(0, 0, p.size * (p.kind === 'puff' ? 1.3 - t * 0.4 : 1), 0, Math.PI * 2);
+        ctx.arc(0, 0, p.size, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -3183,15 +3537,26 @@ export class WindwardEngine {
       ctx.save();
       ctx.translate(f.x, f.y);
       ctx.rotate(f.rot);
-      ctx.globalAlpha = Math.min(1, t * 1.6);
-      ctx.fillStyle = f.color;
+      ctx.globalAlpha = Math.min(1, t * 1.5);
+      // Tapered curved natural plume silhouette
+      const fg = ctx.createLinearGradient(-f.length, 0, f.length, 0);
+      fg.addColorStop(0, f.color);
+      fg.addColorStop(0.7, f.tipColor);
+      fg.addColorStop(1, f.tipColor);
+      ctx.fillStyle = fg;
       ctx.beginPath();
-      ctx.ellipse(0, 0, f.length, f.length * 0.3, 0, 0, Math.PI * 2);
+      ctx.moveTo(-f.length, 0);
+      ctx.quadraticCurveTo(-f.length * 0.1, -f.length * 0.42, f.length, -f.length * 0.05);
+      ctx.quadraticCurveTo(-f.length * 0.05, f.length * 0.34, -f.length, 0);
+      ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = f.tipColor;
+      // Delicate central rachis shaft
+      ctx.strokeStyle = 'rgba(255, 250, 240, 0.5)';
+      ctx.lineWidth = 0.7;
       ctx.beginPath();
-      ctx.ellipse(f.length * 0.45, 0, f.length * 0.45, f.length * 0.22, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(-f.length * 0.95, 0);
+      ctx.quadraticCurveTo(0, -f.length * 0.08, f.length * 0.92, -f.length * 0.03);
+      ctx.stroke();
       ctx.restore();
     }
   }
@@ -3200,13 +3565,13 @@ export class WindwardEngine {
     for (const c of this.callouts) {
       const t = clamp(c.life / c.maxLife, 0, 1);
       ctx.save();
-      ctx.globalAlpha = Math.min(1, t * 1.6);
+      ctx.globalAlpha = Math.min(1, t * 1.5);
       ctx.font = `700 ${Math.round(22 * this.scale * c.scale)}px "Fraunces", Georgia, serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.lineWidth = 4 * this.scale;
-      ctx.strokeStyle = 'rgba(20, 34, 48, 0.68)';
-      ctx.strokeText(c.text, c.x, c.y);
+      ctx.shadowColor = 'rgba(8, 20, 34, 0.55)';
+      ctx.shadowBlur = 10 * this.scale;
+      ctx.shadowOffsetY = 2 * this.scale;
       ctx.fillStyle = c.color;
       ctx.fillText(c.text, c.x, c.y);
       ctx.restore();
