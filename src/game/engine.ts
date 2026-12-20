@@ -62,6 +62,12 @@ function safeWrite(key: string, value: string): void {
   }
 }
 
+const PHOTO_CACHE = {
+  images: new Map<string, HTMLImageElement>(),
+  strips: new Map<string, HTMLCanvasElement>(),
+  birdFrames: new Map<string, HTMLCanvasElement>(),
+};
+
 export class WindwardEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -139,6 +145,7 @@ export class WindwardEngine {
   private oceanStrip: HTMLCanvasElement | null = null;
   // Chroma-keyed transparent 4K Kingfisher animation frames (0: UP, 1: MID/GLIDE, 2: DOWN)
   private kingfisherFrames: (HTMLCanvasElement | null)[] = [null, null, null];
+  private repeatXPatterns = new WeakMap<HTMLCanvasElement, CanvasPattern>();
   private modeBlend = 0; // 0 = classic, 1 = breeze
 
   constructor(canvas: HTMLCanvasElement, onHudChange: (snapshot: HudSnapshot) => void) {
@@ -182,6 +189,16 @@ export class WindwardEngine {
     this.loop(this.lastTs);
   }
 
+  private getRepeatXPattern(ctx: CanvasRenderingContext2D, strip: HTMLCanvasElement): CanvasPattern | null {
+    const cached = this.repeatXPatterns.get(strip);
+    if (cached) return cached;
+    const pat = ctx.createPattern(strip, 'repeat-x');
+    if (pat) {
+      this.repeatXPatterns.set(strip, pat);
+    }
+    return pat;
+  }
+
   private bakeSeamlessStrip(
     img: HTMLImageElement,
     maxW = 1408,
@@ -189,10 +206,13 @@ export class WindwardEngine {
     featherTopRatio = 0
   ): HTMLCanvasElement {
     const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
-    const w = Math.max(16, Math.round(img.naturalWidth * scale));
+    const w = Math.max(32, Math.round(img.naturalWidth * scale));
     const h = Math.max(16, Math.round(img.naturalHeight * scale));
-    const overlapW = Math.max(8, Math.min(Math.floor(w * 0.42), Math.round(w * overlapRatio)));
-    const tileW = w - overlapW;
+    // Trim a tiny margin from left/right edges so raw JPEG border artifacts can never form a vertical seam line
+    const trim = Math.min(8, Math.floor(w * 0.01));
+    const effW = w - trim * 2;
+    const overlapW = Math.max(12, Math.min(Math.floor(effW * 0.42), Math.round(effW * overlapRatio)));
+    const tileW = effW - overlapW;
 
     // Decode source pixels once onto temp canvas
     const srcCanvas = document.createElement('canvas');
@@ -216,16 +236,16 @@ export class WindwardEngine {
     const bodyW = tileW - overlapW;
     const fadeH = featherTopRatio > 0 ? Math.max(1, Math.round(h * featherTopRatio)) : 0;
 
-    // True horizontal wraparound crossfade (zero Rorschach mirror creases, zero doubled suns/cliffs!)
-    // [0 .. bodyW) copies img[overlapW .. w-overlapW) directly
-    // [bodyW .. tileW) cosine-blends right tail img[w-overlapW .. w) into left head img[0 .. overlapW)
+    // True horizontal wraparound crossfade (zero Rorschach mirror creases, zero JPEG edge vertical seams)
+    // [0 .. bodyW) copies trimmed img[trim + overlapW .. trim + effW - overlapW) directly
+    // [bodyW .. tileW) cosine-blends right tail img[trim + effW - overlapW .. trim + effW) into left head img[trim .. trim + overlapW)
     for (let y = 0; y < h; y++) {
       const topAlpha = fadeH > 0 && y < fadeH ? 0.5 - 0.5 * Math.cos((Math.PI * (y + 0.5)) / fadeH) : 1;
       const rowOffSrc = y * w * 4;
       const rowOffOut = y * tileW * 4;
 
       for (let x = 0; x < bodyW; x++) {
-        const si = rowOffSrc + (x + overlapW) * 4;
+        const si = rowOffSrc + (trim + x + overlapW) * 4;
         const di = rowOffOut + x * 4;
         out[di] = srcData[si];
         out[di + 1] = srcData[si + 1];
@@ -236,8 +256,8 @@ export class WindwardEngine {
       for (let k = 0; k < overlapW; k++) {
         const t = 0.5 - 0.5 * Math.cos((Math.PI * (k + 0.5)) / overlapW);
         const inv = 1 - t;
-        const tailIdx = rowOffSrc + (w - overlapW + k) * 4;
-        const headIdx = rowOffSrc + k * 4;
+        const tailIdx = rowOffSrc + (trim + effW - overlapW + k) * 4;
+        const headIdx = rowOffSrc + (trim + k) * 4;
         const di = rowOffOut + (bodyW + k) * 4;
         out[di] = Math.round(srcData[tailIdx] * inv + srcData[headIdx] * t);
         out[di + 1] = Math.round(srcData[tailIdx + 1] * inv + srcData[headIdx + 1] * t);
@@ -259,13 +279,42 @@ export class WindwardEngine {
       overlapRatio = 0.28,
       featherTopRatio = 0
     ) => {
+      const stripKey = `${src}|${maxW}|${overlapRatio}|${featherTopRatio}`;
+      const cachedImg = PHOTO_CACHE.images.get(src);
+      const cachedStrip = PHOTO_CACHE.strips.get(stripKey);
+      if (cachedImg) {
+        assignImg(cachedImg);
+        if (assignStrip) {
+          if (cachedStrip) {
+            assignStrip(cachedStrip);
+          } else if (cachedImg.complete && cachedImg.naturalWidth) {
+            const baked = this.bakeSeamlessStrip(cachedImg, maxW, overlapRatio, featherTopRatio);
+            PHOTO_CACHE.strips.set(stripKey, baked);
+            assignStrip(baked);
+          } else {
+            cachedImg.addEventListener('load', () => {
+              if (this.disposed || !cachedImg.naturalWidth) return;
+              const existing = PHOTO_CACHE.strips.get(stripKey);
+              const baked = existing ?? this.bakeSeamlessStrip(cachedImg, maxW, overlapRatio, featherTopRatio);
+              PHOTO_CACHE.strips.set(stripKey, baked);
+              assignStrip(baked);
+            }, { once: true });
+          }
+        }
+        return;
+      }
+
       const img = new Image();
       img.decoding = 'async';
+      PHOTO_CACHE.images.set(src, img);
       img.src = src;
       assignImg(img);
       const bake = () => {
         if (this.disposed || !img.naturalWidth || !assignStrip) return;
-        assignStrip(this.bakeSeamlessStrip(img, maxW, overlapRatio, featherTopRatio));
+        const existing = PHOTO_CACHE.strips.get(stripKey);
+        const baked = existing ?? this.bakeSeamlessStrip(img, maxW, overlapRatio, featherTopRatio);
+        PHOTO_CACHE.strips.set(stripKey, baked);
+        assignStrip(baked);
       };
       if (typeof img.decode === 'function') {
         img.decode().then(bake).catch(() => {
@@ -325,14 +374,28 @@ export class WindwardEngine {
       '/src/assets/images/kingfisher_down_1797804328293.jpg',
     ];
     birdSources.forEach((src, idx) => {
-      const img = new Image();
-      img.decoding = 'async';
+      const cachedFrame = PHOTO_CACHE.birdFrames.get(src);
+      if (cachedFrame) {
+        this.kingfisherFrames[idx] = cachedFrame;
+        return;
+      }
+      const cachedImg = PHOTO_CACHE.images.get(src);
+      const img = cachedImg ?? new Image();
+      if (!cachedImg) {
+        img.decoding = 'async';
+        PHOTO_CACHE.images.set(src, img);
+        img.src = src;
+      }
       const extract = () => {
         if (this.disposed || !img.naturalWidth) return;
-        this.kingfisherFrames[idx] = this.extractChromaCutout(img);
+        const existing = PHOTO_CACHE.birdFrames.get(src);
+        const cutout = existing ?? this.extractChromaCutout(img);
+        PHOTO_CACHE.birdFrames.set(src, cutout);
+        this.kingfisherFrames[idx] = cutout;
       };
-      img.src = src;
-      if (typeof img.decode === 'function') {
+      if (img.complete && img.naturalWidth) {
+        extract();
+      } else if (typeof img.decode === 'function') {
         img.decode().then(extract).catch(() => {
           img.onload = extract;
         });
@@ -1714,9 +1777,18 @@ export class WindwardEngine {
 
     ctx.save();
     ctx.globalAlpha *= alpha;
-    // Seamless wraparound crossfaded tile blit — zero mirror creases or vertical seams!
-    for (let x = -scroll; x < this.w + 2; x += tileW) {
-      ctx.drawImage(strip, x, topY, tileW + 1.5, drawH);
+    // Single-pass GPU repeat-x pattern eliminates double-alpha overlap seams and sub-pixel vertical lines completely
+    const pattern = this.getRepeatXPattern(ctx, strip);
+    if (pattern) {
+      ctx.translate(-scroll, topY);
+      ctx.scale(scale, scale);
+      ctx.fillStyle = pattern;
+      ctx.fillRect(scroll / scale - 2, 0, this.w / scale + 4, strip.height);
+    } else {
+      const snapW = Math.round(tileW);
+      for (let x = Math.floor(-scroll); x < this.w + 2; x += snapW) {
+        ctx.drawImage(strip, x, topY, snapW, drawH);
+      }
     }
     ctx.restore();
   }
@@ -2612,13 +2684,16 @@ export class WindwardEngine {
     // Match natural seamless tile aspect ratio (zero squishing or mirror lines!)
     const tileW = Math.max(this.w * 1.04, srcW * (height / (srcH * 0.78)));
 
+    const pattern = this.getRepeatXPattern(ctx, strip);
+    const xScale = tileW / srcW;
+
     ctx.save();
     ctx.globalAlpha *= alpha;
     for (let i = 0; i < sliceCount; i++) {
       const t = i / sliceCount;
       const depth = 0.28 + t * 0.72;
       const srcY = srcH * Math.pow(t, 0.92) * 0.88;
-      const srcBandH = Math.max(8, (srcH * 0.92) / sliceCount + 6);
+      const srcBandH = Math.min(Math.max(8, (srcH * 0.92) / sliceCount + 6), Math.max(1, srcH - srcY));
       const y = startY + i * sliceDstH;
       // Gently coupled wave phase so adjacent slices ripple cohesively with zero stair-step seams
       const swayX =
@@ -2629,8 +2704,21 @@ export class WindwardEngine {
         ((this.worldScroll * scrollBaseSpeed * depth + this.elapsed * (10 + depth * 32) + swayX) % tileW + tileW) %
         tileW;
 
-      for (let x = -rowScroll; x < this.w + 4; x += tileW) {
-        ctx.drawImage(strip, 0, srcY, srcW, srcBandH, x, y + heaveY, tileW + 2, sliceDstH + 5.5);
+      if (pattern) {
+        const yScale = (sliceDstH + 5.5) / srcBandH;
+        const destY = y + heaveY;
+        // Single-pass repeat-x pattern prevents overlapping double-alpha vertical lines across semi-transparent slices
+        ctx.save();
+        ctx.translate(-rowScroll, destY - srcY * yScale);
+        ctx.scale(xScale, yScale);
+        ctx.fillStyle = pattern;
+        ctx.fillRect(rowScroll / xScale - 2, srcY, this.w / xScale + 4, srcBandH);
+        ctx.restore();
+      } else {
+        const snapW = Math.round(tileW);
+        for (let x = Math.floor(-rowScroll); x < this.w + 4; x += snapW) {
+          ctx.drawImage(strip, 0, srcY, srcW, srcBandH, x, y + heaveY, snapW, sliceDstH + 5.5);
+        }
       }
     }
     ctx.restore();

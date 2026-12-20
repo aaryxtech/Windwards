@@ -211,17 +211,6 @@ export default function App() {
                 );
               })}
             </div>
-
-            <p
-              className="-mt-1.5 text-xs font-medium tracking-tight text-[#FFFBF2]/88"
-              style={{
-                textShadow: '0 1px 6px rgba(8, 22, 34, 0.68)',
-              }}
-            >
-              {hud.mode === 'classic'
-                ? 'Terracotta coast · Crisp arcade pace'
-                : 'Sea-mist dawn · Wider arches & gentle glide'}
-            </p>
           </div>
         </div>
       )}
