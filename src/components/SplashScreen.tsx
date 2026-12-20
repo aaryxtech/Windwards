@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import splashBg from '../assets/images/splash_coastal_4k_1797808283969.jpg';
 
 interface SplashScreenProps {
   /** Real 0..1 asset loading progress from the game engine */
@@ -32,7 +33,7 @@ export function SplashScreen({ progress, assetsReady, onDone }: SplashScreenProp
         timer = window.setTimeout(() => setTypingDone(true), HOLD_AFTER_TYPE_MS);
       }
     };
-    timer = window.setTimeout(() => step(1), 160);
+    timer = window.setTimeout(() => step(1), 180);
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
     };
@@ -54,52 +55,75 @@ export function SplashScreen({ progress, assetsReady, onDone }: SplashScreenProp
     }
   }, [typingDone, assetsReady, timedOut, leaving, onDone]);
 
-  const visibleText = BRAND_TEXT.slice(0, typedCount);
   const pct = Math.min(100, Math.max(8, Math.round((assetsReady ? 1 : progress) * 100)));
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-center px-6 transition-opacity duration-[560ms] ease-out ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#0E2233] px-6 transition-opacity duration-[560ms] ease-out ${
         leaving ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
-      style={{
-        background:
-          'radial-gradient(ellipse 110% 72% at 50% 68%, #26546D 0%, #19384F 44%, #0E2233 100%)',
-      }}
       aria-label="Loading Windward"
       role="status"
     >
-      {/* Subtle sunlit horizon sheen behind the title lockup */}
+      {/* Full-bleed 4K golden coastal sunrise backdrop */}
+      <img
+        src={splashBg}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        decoding="sync"
+        fetchPriority="high"
+        className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-center"
+      />
+
+      {/* Soft cinematic scrim so the 4K seascape shines while the title stays crisp */}
       <div
-        className="pointer-events-none absolute inset-x-0 bottom-[26%] h-40 opacity-45"
+        className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(ellipse 68% 100% at 50% 100%, rgba(255, 224, 152, 0.34) 0%, rgba(255, 224, 152, 0) 75%)',
+            'radial-gradient(ellipse 78% 58% at 50% 48%, rgba(10, 24, 38, 0.34) 0%, rgba(10, 24, 38, 0.14) 55%, rgba(7, 18, 30, 0.48) 100%)',
+        }}
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-44"
+        style={{
+          background:
+            'linear-gradient(to top, rgba(7, 19, 31, 0.42) 0%, rgba(7, 19, 31, 0) 100%)',
         }}
         aria-hidden="true"
       />
 
       <div className="relative flex flex-col items-center">
-        {/* Typewriter Title */}
+        {/* Clean jitter-free typewriter title with no trailing caret */}
         <h1
-          className="font-display flex items-center text-[clamp(3.1rem,11vw,5.25rem)] font-extrabold leading-none tracking-[-0.025em] text-[#FFFBF2] select-none"
+          className="font-display select-none text-[clamp(3.2rem,11.5vw,5.6rem)] font-extrabold leading-none tracking-[-0.025em] text-[#FFFBF2]"
+          aria-label={BRAND_TEXT}
           style={{
-            textShadow: '0 8px 28px rgba(6, 18, 28, 0.55), 0 2px 6px rgba(6, 18, 28, 0.35)',
+            textShadow:
+              '0 10px 32px rgba(7, 19, 31, 0.62), 0 2px 8px rgba(7, 19, 31, 0.46)',
           }}
         >
-          <span>{visibleText || '\u200B'}</span>
-          <span
-            className={`splash-caret ml-[2px] inline-block h-[0.78em] w-[3px] rounded-full bg-[#FFE08A] transition-opacity duration-300 ${
-              typingDone && assetsReady ? 'opacity-0' : 'opacity-100'
-            }`}
-            aria-hidden="true"
-          />
+          {BRAND_TEXT.split('').map((ch, idx) => {
+            const visible = idx < typedCount;
+            return (
+              <span
+                key={`${ch}-${idx}`}
+                aria-hidden="true"
+                className={`inline-block transition-[opacity,transform] duration-200 ease-out ${
+                  visible ? 'translate-y-0 opacity-100' : 'translate-y-[0.06em] opacity-0'
+                }`}
+              >
+                {ch}
+              </span>
+            );
+          })}
         </h1>
 
         {/* Minimal hairline loading bar showing real 4K asset readiness */}
-        <div className="mt-7 h-[2px] w-40 sm:w-48 overflow-hidden rounded-full bg-[#FFFBF2]/16">
+        <div className="mt-7 h-[2.5px] w-44 overflow-hidden rounded-full bg-[#FFFBF2]/28 shadow-[0_2px_10px_rgba(7,19,31,0.35)] sm:w-52">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-[#E6B86A] via-[#FFE08A] to-[#FFF7DF] transition-all duration-300 ease-out"
+            className="h-full rounded-full bg-gradient-to-r from-[#E6B86A] via-[#FFE5A0] to-[#FFFDF5] transition-all duration-300 ease-out"
             style={{ width: `${pct}%` }}
           />
         </div>
