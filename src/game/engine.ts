@@ -1790,11 +1790,16 @@ export class WindwardEngine {
       ctx.roundRect(isl.x + w * 0.04, baseY - 1.5 * s, w * 0.92, 3.2 * s, 2 * s);
       ctx.fill();
 
-      // 2. Varied Mediterranean trees (Tuscan cypress, umbrella stone pine, olive tree)
+      // 2. Varied Mediterranean trees (Tuscan cypress, umbrella stone pine, olive tree) anchored into cliff turf
       isl.cypressOffsets.forEach((off, idx) => {
         const tx = isl.x + w * off;
-        const ty = this.getIslandContourY(isl, off, baseY, h) + 3 * s;
+        const ty = this.getIslandContourY(isl, off, baseY, h) + 6 * s;
         const sizeMod = 0.85 + Math.abs(Math.sin(isl.seed + off * 14)) * 0.42;
+        // Soft ground contact shadow anchoring tree firmly to hillside
+        ctx.fillStyle = 'rgba(18, 34, 26, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(tx, ty + 0.5 * s, 7 * sizeMod * s, 2.2 * sizeMod * s, 0, 0, Math.PI * 2);
+        ctx.fill();
         const kind = idx % 3;
         if (kind === 0) {
           this.drawCypressTree(ctx, tx, ty, sizeMod * s, pal);
@@ -1805,47 +1810,84 @@ export class WindwardEngine {
         }
       });
 
-      // 3. Detailed Amalfi / Santorini terraced cliffside village homes
+      // 3. Cohesive Amalfi / Cinque Terre terraced coastal village built INTO the cliff slope
       if (isl.hasVillage) {
-        const count = 4;
-        for (let k = 0; k < count; k++) {
-          const t = 0.28 + k * 0.125;
-          const hx = isl.x + w * t;
-          const hy = this.getIslandContourY(isl, t, baseY, h) + 8 * s + (k % 2 === 0 ? 4 * s : -3 * s);
-          const hw = (20 + (k % 2) * 5) * s;
-          const hh = (16 + ((k + 1) % 2) * 5) * s;
-          this.drawMediterraneanHouse(ctx, hx, hy, hw, hh, k, pal, s);
+        const houseSpecs = [
+          { t: 0.27, hw: 24, hh: 18, sink: 8, variant: 0 },
+          { t: 0.40, hw: 29, hh: 22, sink: 10, variant: 1 },
+          { t: 0.54, hw: 25, hh: 19, sink: 9, variant: 2 },
+          { t: 0.66, hw: 21, hh: 16, sink: 8, variant: 3 },
+        ];
+        // Build back-to-front slightly so upper terraces layer naturally
+        for (const spec of houseSpecs) {
+          const hx = isl.x + w * spec.t - (spec.hw * s) * 0.5;
+          // Evaluate lowest slope point across house footprint so it never floats on either edge!
+          const yLeft = this.getIslandContourY(isl, spec.t - 0.05, baseY, h);
+          const yMid = this.getIslandContourY(isl, spec.t, baseY, h);
+          const yRight = this.getIslandContourY(isl, spec.t + 0.05, baseY, h);
+          const groundY = Math.max(yLeft, yMid, yRight) + spec.sink * s;
+          this.drawMediterraneanHouse(
+            ctx,
+            hx,
+            groundY,
+            spec.hw * s,
+            spec.hh * s,
+            spec.variant,
+            pal,
+            s,
+            baseY + 8 * s
+          );
         }
       }
 
-      // 4. Classic coastal stone lighthouse with gallery railing & warm sweeping beam
+      // 4. Classic coastal stone lighthouse with keeper's cottage anchored deep into rock
       if (isl.hasLighthouse) {
         const t = 0.48;
         const lx = isl.x + w * t;
-        const ly = this.getIslandContourY(isl, t, baseY, h) + 4 * s;
-        const lh = 54 * s;
-        const lw = 13 * s;
+        const ly = this.getIslandContourY(isl, t, baseY, h) + 7 * s;
+        const lh = 56 * s;
+        const lw = 14 * s;
 
-        // Small keeper's cottage beside the lighthouse
-        this.drawMediterraneanHouse(ctx, lx - 18 * s, ly + 4 * s, 18 * s, 13 * s, 1, pal, s);
+        // Wide stone plinth base anchored deeply into headland cliff
+        ctx.fillStyle = rgbCss(pal.stoneShade, 0.94);
+        ctx.beginPath();
+        ctx.moveTo(lx - 34 * s, ly + 18 * s);
+        ctx.lineTo(lx - 30 * s, ly - 1 * s);
+        ctx.lineTo(lx + 15 * s, ly - 1 * s);
+        ctx.lineTo(lx + 19 * s, ly + 18 * s);
+        ctx.closePath();
+        ctx.fill();
+
+        // Keeper's cottage firmly built beside the lighthouse on the shared stone terrace
+        this.drawMediterraneanHouse(
+          ctx,
+          lx - 26 * s,
+          ly + 2 * s,
+          20 * s,
+          14 * s,
+          1,
+          pal,
+          s,
+          ly + 18 * s
+        );
 
         // Tapered tower with sunlit/shaded split
         ctx.fillStyle = rgbCss(pal.villageWall);
         ctx.beginPath();
-        ctx.moveTo(lx - lw * 0.65, ly + 5 * s);
+        ctx.moveTo(lx - lw * 0.65, ly + 3 * s);
         ctx.lineTo(lx - lw * 0.36, ly - lh);
         ctx.lineTo(lx + lw * 0.36, ly - lh);
-        ctx.lineTo(lx + lw * 0.65, ly + 5 * s);
+        ctx.lineTo(lx + lw * 0.65, ly + 3 * s);
         ctx.closePath();
         ctx.fill();
 
         // Shaded left vertical half for 3D cylindrical form
         ctx.fillStyle = 'rgba(20, 34, 48, 0.16)';
         ctx.beginPath();
-        ctx.moveTo(lx - lw * 0.65, ly + 5 * s);
+        ctx.moveTo(lx - lw * 0.65, ly + 3 * s);
         ctx.lineTo(lx - lw * 0.36, ly - lh);
         ctx.lineTo(lx, ly - lh);
-        ctx.lineTo(lx, ly + 5 * s);
+        ctx.lineTo(lx, ly + 3 * s);
         ctx.closePath();
         ctx.fill();
 
@@ -2009,105 +2051,227 @@ export class WindwardEngine {
     hh: number,
     variant: number,
     pal: SkyPalette,
-    s: number
+    s: number,
+    cliffBottomY: number
   ): void {
-    const sideW = hw * 0.34;
-    const roofPeak = 7.5 * s;
+    const sideW = hw * 0.42;
+    const roofPeak = Math.max(8.5 * s, hh * 0.52);
+    const totalLeft = x - sideW;
+    const totalWidth = hw + sideW;
+    const foundationH = Math.min(22 * s, Math.max(10 * s, cliffBottomY - y));
 
-    // Retaining stone terrace ledge underneath house
-    ctx.fillStyle = rgbCss(pal.stoneShade, 0.85);
-    ctx.fillRect(x - sideW - 2 * s, y - 1 * s, hw + sideW + 4 * s, 5 * s);
+    // 1. Deep stone retaining foundation built directly into the hillside slope (NEVER floats!)
+    ctx.fillStyle = rgbCss(pal.stoneShade, 0.96);
+    ctx.fillRect(totalLeft, y - 1 * s, totalWidth, foundationH);
+    ctx.fillStyle = 'rgba(18, 30, 42, 0.22)';
+    ctx.fillRect(totalLeft, y - 1 * s, sideW, foundationH);
 
-    // Shaded left oblique side wall
-    ctx.fillStyle = rgbCss(pal.stoneLit, 0.72);
-    ctx.fillRect(x - sideW, y - hh, sideW, hh);
-    ctx.fillStyle = 'rgba(20, 34, 48, 0.2)';
-    ctx.fillRect(x - sideW, y - hh, sideW, hh);
-
-    // Sunlit main front stucco facade
-    ctx.fillStyle = rgbCss(pal.villageWall);
-    ctx.fillRect(x, y - hh, hw, hh);
-
-    // Stone chimney on alternating roofs with delicate wisp smoke
-    if (variant % 2 === 0) {
-      const chX = x + hw * 0.68;
-      const chY = y - hh - roofPeak * 0.8;
-      ctx.fillStyle = rgbCss(pal.villageWall, 0.9);
-      ctx.fillRect(chX, chY - 4 * s, 3.6 * s, 7 * s);
-      ctx.fillStyle = rgbCss(pal.villageRoof);
-      ctx.fillRect(chX - 0.8 * s, chY - 5 * s, 5.2 * s, 1.5 * s);
-
-      // Soft drifting hearth smoke wisp
-      const smokeShift = Math.sin(this.elapsed * 1.4 + variant * 2.1) * 3 * s;
-      ctx.fillStyle = rgbCss(pal.cloudLit, 0.34);
+    // Subtle stone masonry courses on foundation
+    ctx.strokeStyle = rgbCss(pal.stoneMortar, 0.35);
+    ctx.lineWidth = 0.9 * s;
+    for (let ry = y + 3.5 * s; ry < y + foundationH - 2 * s; ry += 4 * s) {
       ctx.beginPath();
-      ctx.arc(chX + 1.5 * s - smokeShift * 0.5, chY - 8 * s, 2.2 * s, 0, Math.PI * 2);
-      ctx.arc(chX + 3.5 * s - smokeShift, chY - 12 * s, 2.8 * s, 0, Math.PI * 2);
+      ctx.moveTo(totalLeft, ry);
+      ctx.lineTo(totalLeft + totalWidth, ry);
+      ctx.stroke();
+    }
+
+    // Small arched stone vault recess on taller foundations (classic Amalfi/Positano look)
+    if (foundationH >= 13 * s && variant % 2 === 1) {
+      const archW = hw * 0.36;
+      const archH = Math.min(9 * s, foundationH - 4 * s);
+      const ax = x + hw * 0.32;
+      ctx.fillStyle = 'rgba(18, 28, 38, 0.38)';
+      ctx.beginPath();
+      ctx.roundRect(ax, y + 3 * s, archW, archH, [archW * 0.5, archW * 0.5, 0, 0]);
       ctx.fill();
     }
 
-    // Sloped terracotta tile roof with overhanging eave
-    ctx.fillStyle = rgbCss(pal.villageRoof);
+    // Subtle stone terrace ledge coping along ground line
+    ctx.fillStyle = rgbCss(pal.stoneLit, 0.9);
+    ctx.fillRect(totalLeft - 1.5 * s, y - 1.5 * s, totalWidth + 3 * s, 2.5 * s);
+
+    // 2. Classic 3D pitched-gable house body: shaded side gable wall + sunlit main facade
+    const leftWallX = totalLeft;
+    const midWallX = x;
+    const rightWallX = x + hw;
+    const topWallY = y - hh;
+    const ridgeY = topWallY - roofPeak;
+    const sidePeakX = leftWallX + sideW * 0.5;
+
+    // Shaded left gable end wall (true peaked house shape!)
+    ctx.fillStyle = rgbCss(pal.villageWall);
     ctx.beginPath();
-    ctx.moveTo(x - sideW - 2.5 * s, y - hh + 0.5 * s);
-    ctx.lineTo(x - sideW * 0.2, y - hh - roofPeak);
-    ctx.lineTo(x + hw + 2.5 * s, y - hh - roofPeak * 0.92);
-    ctx.lineTo(x + hw + 3 * s, y - hh + 0.5 * s);
+    ctx.moveTo(leftWallX, y);
+    ctx.lineTo(leftWallX, topWallY);
+    ctx.lineTo(sidePeakX, ridgeY);
+    ctx.lineTo(midWallX, topWallY);
+    ctx.lineTo(midWallX, y);
     ctx.closePath();
     ctx.fill();
 
-    // Subtle sunlit roof ridge highlight
-    ctx.strokeStyle = 'rgba(255, 224, 198, 0.35)';
-    ctx.lineWidth = 1.2 * s;
+    // Cool directional shadow tint on left gable face
+    ctx.fillStyle = 'rgba(20, 36, 52, 0.22)';
     ctx.beginPath();
-    ctx.moveTo(x - sideW * 0.2, y - hh - roofPeak);
-    ctx.lineTo(x + hw + 2.5 * s, y - hh - roofPeak * 0.92);
+    ctx.moveTo(leftWallX, y);
+    ctx.lineTo(leftWallX, topWallY);
+    ctx.lineTo(sidePeakX, ridgeY);
+    ctx.lineTo(midWallX, topWallY);
+    ctx.lineTo(midWallX, y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tiny attic round window on the shaded gable wall
+    ctx.fillStyle = pal.windowGlow > 0.25 ? `rgba(255, 224, 140, ${(0.4 + pal.windowGlow * 0.6).toFixed(3)})` : '#263D52';
+    ctx.beginPath();
+    ctx.arc(sidePeakX, topWallY - roofPeak * 0.34, 1.9 * s, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sunlit front stucco facade (subtle warm cream tint variation per house)
+    const wallTints = [
+      rgbCss(pal.villageWall),
+      this.mode === 'breeze' ? '#F3ECE0' : '#F4DFC8',
+      this.mode === 'breeze' ? '#EBF2EF' : '#F6EADF',
+      this.mode === 'breeze' ? '#F5EAE4' : '#ECD6C4',
+    ];
+    ctx.fillStyle = wallTints[variant % wallTints.length];
+    ctx.fillRect(midWallX, topWallY, hw, hh);
+
+    // Subtle crisp corner vertical shadow seam where shaded gable meets sunlit front
+    ctx.fillStyle = 'rgba(24, 38, 52, 0.14)';
+    ctx.fillRect(midWallX, topWallY, 1.2 * s, hh);
+
+    // 3. Seated stone chimney behind roof plane
+    if (variant % 2 === 0) {
+      const chX = midWallX + hw * 0.72;
+      const chY = ridgeY + roofPeak * 0.18;
+      ctx.fillStyle = rgbCss(pal.stoneLit, 0.96);
+      ctx.fillRect(chX, chY - 5 * s, 3.8 * s, 8 * s);
+      ctx.fillStyle = rgbCss(pal.villageRoof);
+      ctx.fillRect(chX - 0.9 * s, chY - 6 * s, 5.6 * s, 1.8 * s);
+
+      // Soft drifting hearth smoke wisps rising smoothly
+      const drift = Math.sin(this.elapsed * 1.25 + variant * 2.1) * 3.5 * s;
+      ctx.fillStyle = rgbCss(pal.cloudLit, 0.3);
+      ctx.beginPath();
+      ctx.arc(chX + 1.5 * s - drift * 0.4, chY - 9 * s, 2.2 * s, 0, Math.PI * 2);
+      ctx.arc(chX + 3.8 * s - drift * 0.9, chY - 13.5 * s, 2.9 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 4. Pitched terracotta tiled roof slope with crisp overhang & tile ribs
+    const roofOver = 2.2 * s;
+    ctx.fillStyle = rgbCss(pal.villageRoof);
+    ctx.beginPath();
+    ctx.moveTo(sidePeakX - 0.5 * s, ridgeY - 0.5 * s);
+    ctx.lineTo(rightWallX + roofOver, ridgeY - 0.5 * s);
+    ctx.lineTo(rightWallX + roofOver + 1 * s, topWallY + 1.2 * s);
+    ctx.lineTo(midWallX - 0.6 * s, topWallY + 1.2 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle sunlit diagonal terracotta tile ribs
+    ctx.strokeStyle = 'rgba(255, 224, 196, 0.24)';
+    ctx.lineWidth = 1 * s;
+    const ribStep = 4.2 * s;
+    for (let rx = midWallX + 2.5 * s; rx < rightWallX + roofOver - 1 * s; rx += ribStep) {
+      ctx.beginPath();
+      ctx.moveTo(rx - 1.5 * s, ridgeY + 0.5 * s);
+      ctx.lineTo(rx + 0.5 * s, topWallY + 1 * s);
+      ctx.stroke();
+    }
+
+    // Crisp left roof gable bargeboard trim (dark eaves give true 3D shape!)
+    ctx.strokeStyle = 'rgba(58, 28, 18, 0.72)';
+    ctx.lineWidth = 1.8 * s;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(leftWallX - roofOver, topWallY + 1 * s);
+    ctx.lineTo(sidePeakX, ridgeY - 0.5 * s);
+    ctx.lineTo(midWallX + 0.8 * s, topWallY + 1 * s);
     ctx.stroke();
 
-    // Dark recessed eave shadow line beneath roof
-    ctx.fillStyle = 'rgba(30, 20, 14, 0.26)';
-    ctx.fillRect(x, y - hh, hw, 2 * s);
+    // Top ridge cap highlight
+    ctx.strokeStyle = 'rgba(255, 232, 206, 0.45)';
+    ctx.lineWidth = 1.2 * s;
+    ctx.beginPath();
+    ctx.moveTo(sidePeakX, ridgeY - 0.5 * s);
+    ctx.lineTo(rightWallX + roofOver, ridgeY - 0.5 * s);
+    ctx.stroke();
 
-    // Arched Mediterranean doorway
-    const doorW = Math.max(3.5 * s, hw * 0.22);
-    const doorH = Math.max(5.5 * s, hh * 0.42);
-    const doorX = x + hw * 0.18;
-    ctx.fillStyle = pal.windowGlow > 0.45 ? '#8C4E2C' : '#3E4C5C';
+    // Soft cast shadow directly beneath the front roof eave
+    ctx.fillStyle = 'rgba(30, 20, 14, 0.24)';
+    ctx.fillRect(midWallX, topWallY + 1 * s, hw, 2.2 * s);
+
+    // 5. Recessed arched doorway + stone doorstep
+    const doorW = Math.max(4 * s, hw * 0.22);
+    const doorH = Math.max(6 * s, hh * 0.42);
+    const doorX = midWallX + hw * 0.18;
+    ctx.fillStyle = pal.windowGlow > 0.45 ? '#7E4527' : '#3C4854';
     ctx.beginPath();
     ctx.roundRect(doorX, y - doorH, doorW, doorH, [doorW * 0.5, doorW * 0.5, 0, 0]);
     ctx.fill();
+    ctx.strokeStyle = rgbCss(pal.stoneShade, 0.65);
+    ctx.lineWidth = 0.9 * s;
+    ctx.stroke();
 
-    // Shuttered window(s) (warm amber glow at golden hour / dusk / night!)
-    const winW = Math.max(3.2 * s, hw * 0.18);
-    const winH = Math.max(3.6 * s, hh * 0.25);
-    const winY = y - hh * 0.64;
-    const winPositions = hw > 18 * s ? [x + hw * 0.58, x + hw * 0.18] : [x + hw * 0.58];
+    // 6. Shuttered paned windows (with warm evening candle glow at dusk/night)
+    const winW = Math.max(3.6 * s, hw * 0.19);
+    const winH = Math.max(4 * s, hh * 0.25);
+    const winY = topWallY + hh * 0.3;
+    const winPositions = hw >= 22 * s ? [midWallX + hw * 0.18, midWallX + hw * 0.6] : [midWallX + hw * 0.58];
+    const shutterColor = this.mode === 'breeze' ? '#468785' : '#345E78';
+
     winPositions.forEach((wx, wi) => {
-      if (wi === 1 && hh < 17 * s) return;
-      // Painted coastal teal shutters
-      ctx.fillStyle = this.mode === 'breeze' ? '#4C8B8A' : '#35607A';
-      ctx.fillRect(wx - 1.3 * s, winY, 1.2 * s, winH);
-      ctx.fillRect(wx + winW + 0.1 * s, winY, 1.2 * s, winH);
+      if (wi === 0 && hh < 17 * s) return;
+      // Left & right painted wooden shutters
+      ctx.fillStyle = shutterColor;
+      ctx.fillRect(wx - 1.4 * s, winY, 1.3 * s, winH);
+      ctx.fillRect(wx + winW + 0.1 * s, winY, 1.3 * s, winH);
 
-      // Glass pane
-      if (pal.windowGlow > 0.12) {
-        ctx.fillStyle = `rgba(255, 224, 140, ${(0.35 + pal.windowGlow * 0.65).toFixed(3)})`;
-      } else {
-        ctx.fillStyle = '#263D52';
-      }
+      // Window glass
+      ctx.fillStyle =
+        pal.windowGlow > 0.12
+          ? `rgba(255, 224, 140, ${(0.38 + pal.windowGlow * 0.62).toFixed(3)})`
+          : '#223A4E';
       ctx.fillRect(wx, winY, winW, winH);
 
-      // Tiny cream windowsill
-      ctx.fillStyle = 'rgba(255, 250, 240, 0.72)';
-      ctx.fillRect(wx - 0.8 * s, winY + winH, winW + 1.6 * s, 1 * s);
+      // Delicate window mullion crossbar
+      ctx.strokeStyle = 'rgba(255, 250, 240, 0.55)';
+      ctx.lineWidth = 0.6 * s;
+      ctx.beginPath();
+      ctx.moveTo(wx + winW * 0.5, winY);
+      ctx.lineTo(wx + winW * 0.5, winY + winH);
+      ctx.moveTo(wx, winY + winH * 0.5);
+      ctx.lineTo(wx + winW, winY + winH * 0.5);
+      ctx.stroke();
+
+      // Tiny cream stone sill
+      ctx.fillStyle = 'rgba(255, 250, 240, 0.8)';
+      ctx.fillRect(wx - 1 * s, winY + winH, winW + 2 * s, 1 * s);
     });
 
-    // Subtle tiny bougainvillea vine accent beside doorway
+    // Small wrought-iron balcony railing on taller village homes
+    if (hh >= 20 * s && hw >= 24 * s) {
+      const bx = midWallX + hw * 0.54;
+      const by = topWallY + hh * 0.58;
+      ctx.strokeStyle = 'rgba(30, 38, 48, 0.68)';
+      ctx.lineWidth = 1 * s;
+      ctx.strokeRect(bx, by, hw * 0.3, 3.2 * s);
+    }
+
+    // 7. Ground-hugging coastal bushes & bougainvillea flowers anchoring base to hillside
+    ctx.fillStyle = rgbCss(pal.ivy, 0.95);
+    ctx.beginPath();
+    ctx.ellipse(leftWallX + 2.5 * s, y + 0.5 * s, 4.2 * s, 2.6 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(rightWallX - 1.5 * s, y + 0.5 * s, 4.6 * s, 2.8 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     if (variant % 2 === 1) {
       ctx.fillStyle = '#C8526B';
       ctx.beginPath();
-      ctx.arc(x + hw * 0.44, y - 3.5 * s, 2.2 * s, 0, Math.PI * 2);
-      ctx.arc(x + hw * 0.48, y - 5.5 * s, 1.7 * s, 0, Math.PI * 2);
+      ctx.arc(midWallX + hw * 0.44, y - 2.6 * s, 2 * s, 0, Math.PI * 2);
+      ctx.arc(midWallX + hw * 0.48, y - 4.4 * s, 1.5 * s, 0, Math.PI * 2);
       ctx.fill();
     }
   }
