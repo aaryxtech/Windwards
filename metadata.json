@@ -1,0 +1,6 @@
+{
+  "name": "Windward",
+  "description": "A handcrafted sunlit coastal arcade flight game with smooth animations and dynamic sky horizons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

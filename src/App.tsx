@@ -1,0 +1,367 @@
+import { useEffect, useRef, useState } from 'react';
+import { Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { MedalBadge } from './components/MedalBadge';
+import { TitleLockup } from './components/TitleLockup';
+import { WindwardEngine } from './game/engine';
+import { DifficultyMode, HudSnapshot } from './game/types';
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'TITLE',
+  score: 0,
+  bestScore: 0,
+  coins: 0,
+  totalCoins: 0,
+  streak: 0,
+  isNewBest: false,
+  isNightUi: false,
+  mode: 'classic',
+  muted: false,
+  medal: 'none',
+  horizonName: 'Morning Breeze',
+};
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<WindwardEngine | null>(null);
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [scorePopKey, setScorePopKey] = useState(0);
+  const prevScoreRef = useRef(0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const engine = new WindwardEngine(canvas, (snapshot) => {
+      if (snapshot.score > prevScoreRef.current && snapshot.phase === 'PLAYING') {
+        setScorePopKey((k) => k + 1);
+      }
+      prevScoreRef.current = snapshot.score;
+      setHud(snapshot);
+    });
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const handlePlay = () => engineRef.current?.startGame();
+  const handleRestart = () => engineRef.current?.restartGame();
+  const handleTitle = () => engineRef.current?.returnToTitle();
+  const handlePauseToggle = () => engineRef.current?.togglePause();
+  const handleMuteToggle = () => engineRef.current?.toggleMute();
+  const handleModeSelect = (mode: DifficultyMode) => engineRef.current?.setMode(mode);
+
+  const hudInkClass = hud.isNightUi ? 'text-[#FFF9EE]' : 'text-[#183044]';
+  const hudSubInkClass = hud.isNightUi ? 'text-[#FFF9EE]/82' : 'text-[#183044]/78';
+  const iconBtnClass = hud.isNightUi
+    ? 'bg-[#16293B]/62 text-[#FFF9EE] border-[#FFF9EE]/28 hover:bg-[#16293B]/80'
+    : 'bg-[#FBF7F0]/78 text-[#183044] border-[#183044]/16 hover:bg-[#FBF7F0]';
+
+  const isActiveRun = hud.phase === 'READY' || hud.phase === 'PLAYING' || hud.phase === 'PAUSED' || hud.phase === 'DYING';
+
+  return (
+    <div
+      ref={mountRef}
+      className="relative w-screen h-screen overflow-hidden select-none"
+    >
+      {/* Isolated 60fps Canvas Viewport */}
+      <canvas
+        ref={canvasRef}
+        className="block w-full h-full cursor-pointer touch-none"
+        aria-label="Windward game canvas"
+      />
+
+      {/* Perimeter Top Controls — No backdrop-filter over canvas */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between px-4 pt-4 sm:px-6 sm:pt-5">
+        {/* Top-Left: Quiet unboxed stats during active play */}
+        <div className="flex flex-col gap-0.5 min-w-[96px]">
+          {isActiveRun && (
+            <div
+              className={`flex items-center gap-2 text-xs sm:text-sm font-semibold tabular-nums transition-colors duration-300 ${hudSubInkClass}`}
+              style={{
+                textShadow: hud.isNightUi
+                  ? '0 1px 6px rgba(10, 20, 32, 0.55)'
+                  : '0 1px 4px rgba(255, 250, 240, 0.65)',
+              }}
+            >
+              <span>Best {hud.bestScore}</span>
+              {hud.coins > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{hud.coins} {hud.coins === 1 ? 'Coin' : 'Coins'}</span>
+                </>
+              )}
+              {hud.streak >= 2 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className={hud.isNightUi ? 'text-[#FFE28A]' : 'text-[#A65A0E]'}>
+                    ×{hud.streak}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Top-Center: Large crisp display score integer */}
+        {isActiveRun && hud.phase !== 'READY' && (
+          <div
+            key={scorePopKey}
+            className="score-pop font-display text-5xl sm:text-6xl font-extrabold leading-none tabular-nums tracking-tight text-[#FFFBF2]"
+            style={{
+              WebkitTextStroke: '2.5px rgba(20, 42, 60, 0.72)',
+              paintOrder: 'stroke fill',
+              textShadow: '0 5px 14px rgba(14, 30, 44, 0.28)',
+            }}
+            aria-live="polite"
+          >
+            {hud.score}
+          </div>
+        )}
+
+        {/* Top-Right: Functional Audio & Pause buttons */}
+        <div className="pointer-events-auto flex items-center justify-end gap-2 min-w-[96px]">
+          <button
+            type="button"
+            onClick={handleMuteToggle}
+            aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
+            title={hud.muted ? 'Unmute (M)' : 'Mute (M)'}
+            className={`flex h-11 w-11 items-center justify-center rounded-full border transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9643D] cursor-pointer ${iconBtnClass}`}
+          >
+            {hud.muted ? <VolumeX className="h-[18px] w-[18px]" /> : <Volume2 className="h-[18px] w-[18px]" />}
+          </button>
+          {(hud.phase === 'PLAYING' || hud.phase === 'READY' || hud.phase === 'PAUSED') && (
+            <button
+              type="button"
+              onClick={handlePauseToggle}
+              aria-label={hud.phase === 'PAUSED' ? 'Resume game' : 'Pause game'}
+              title={hud.phase === 'PAUSED' ? 'Resume (P)' : 'Pause (P)'}
+              className={`flex h-11 w-11 items-center justify-center rounded-full border transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9643D] cursor-pointer ${iconBtnClass}`}
+            >
+              {hud.phase === 'PAUSED' ? <Play className="h-[18px] w-[18px] translate-x-[1px]" /> : <Pause className="h-[18px] w-[18px]" />}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* TITLE SCREEN — Staged directly over live sunlit coastal autopilot world */}
+      {hud.phase === 'TITLE' && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-between py-8 px-6 sm:py-11">
+          {/* Top spacer so Windward stays visually balanced in true center */}
+          <div className="h-6 sm:h-10" aria-hidden="true" />
+
+          {/* Centered Title Lockup */}
+          <div className="flex flex-1 flex-col items-center justify-center overlay-enter">
+            <TitleLockup isLight={hud.isNightUi} />
+
+            {/* Subtle unboxed best record when returning */}
+            {hud.bestScore > 0 && (
+              <p
+                className={`mt-1.5 text-sm font-semibold tabular-nums tracking-tight ${hudSubInkClass}`}
+                style={{
+                  textShadow: hud.isNightUi
+                    ? '0 1px 6px rgba(10, 20, 32, 0.5)'
+                    : '0 1px 4px rgba(255, 250, 240, 0.72)',
+                }}
+              >
+                Best {hud.bestScore}
+                {hud.totalCoins > 0 ? ` · ${hud.totalCoins} Sun Coins` : ''}
+              </p>
+            )}
+          </div>
+
+          {/* Bottom Controls Group: Play CTA + Classic/Breeze selector */}
+          <div className="pointer-events-auto flex flex-col items-center gap-3.5 pb-1">
+            <button
+              type="button"
+              onClick={handlePlay}
+              className="group relative inline-flex h-12 min-w-[168px] items-center justify-center gap-2.5 rounded-full bg-[#C95B3C] px-8 text-base font-bold text-[#FFFBF4] shadow-[0_6px_0_#8F3923,0_12px_24px_rgba(20,34,48,0.32)] transition-all duration-150 hover:bg-[#D46444] active:translate-y-[3px] active:shadow-[0_3px_0_#8F3923,0_6px_12px_rgba(20,34,48,0.24)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#FFF9EE] cursor-pointer whitespace-nowrap"
+            >
+              <Play className="h-4 w-4 fill-current transition-transform duration-150 group-hover:translate-x-[1px]" />
+              <span>Play</span>
+            </button>
+
+            {/* Quiet typographic pace toggle (Classic / Breeze) over the sea */}
+            <div
+              className="flex items-center gap-5 text-sm font-semibold"
+              role="radiogroup"
+              aria-label="Flight pace"
+            >
+              {(['classic', 'breeze'] as DifficultyMode[]).map((m) => {
+                const active = hud.mode === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => handleModeSelect(m)}
+                    className={`pb-0.5 transition-all duration-150 cursor-pointer whitespace-nowrap border-b-2 ${
+                      active
+                        ? 'text-[#FFFBF2] border-[#FFE08A]'
+                        : 'text-[#FFFBF2]/72 border-transparent hover:text-[#FFFBF2]'
+                    }`}
+                    style={{
+                      textShadow: '0 1px 6px rgba(8, 22, 34, 0.62)',
+                    }}
+                  >
+                    {m === 'classic' ? 'Classic' : 'Breeze'}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p
+              className="-mt-1.5 text-xs font-medium tracking-tight text-[#FFFBF2]/88"
+              style={{
+                textShadow: '0 1px 6px rgba(8, 22, 34, 0.68)',
+              }}
+            >
+              {hud.mode === 'classic'
+                ? 'Terracotta coast · Crisp arcade pace'
+                : 'Sea-mist dawn · Wider arches & gentle glide'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* READY STATE — Calm hover waiting for first tap */}
+      {hud.phase === 'READY' && (
+        <div className="pointer-events-none absolute inset-x-0 top-[21%] flex flex-col items-center px-4">
+          <p
+            className={`hint-float font-display text-2xl sm:text-3xl font-bold tracking-tight text-center ${hudInkClass}`}
+            style={{
+              textShadow: hud.isNightUi
+                ? '0 2px 10px rgba(10, 20, 32, 0.6)'
+                : '0 2px 10px rgba(255, 250, 240, 0.85)',
+            }}
+          >
+            Tap or press Space
+          </p>
+          <p
+            className={`mt-1.5 text-xs sm:text-sm font-medium ${hudSubInkClass}`}
+            style={{
+              textShadow: hud.isNightUi
+                ? '0 1px 6px rgba(10, 20, 32, 0.5)'
+                : '0 1px 4px rgba(255, 250, 240, 0.72)',
+            }}
+          >
+            {hud.mode === 'breeze' ? 'Breeze pace · Gentle glide' : 'Thread the arches · Gather Sun Coins'}
+          </p>
+        </div>
+      )}
+
+      {/* PAUSE MODAL */}
+      {hud.phase === 'PAUSED' && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#0F2233]/35 px-4">
+          <div
+            className="overlay-enter w-full max-w-[300px] rounded-2xl border border-[#DFD3C0] bg-[#FBF7F0] p-6 text-center shadow-[0_24px_56px_rgba(12,26,40,0.3)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pause-title"
+          >
+            <h2 id="pause-title" className="font-display text-3xl font-bold text-[#183044]">
+              Paused
+            </h2>
+            <p className="mt-1 text-xs font-medium text-[#5A6C7C] tabular-nums">
+              Score {hud.score} · Best {hud.bestScore}
+            </p>
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={handlePauseToggle}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#C95B3C] px-6 text-sm font-bold text-[#FFFBF4] shadow-[0_4px_0_#8F3923] transition-all duration-150 hover:bg-[#D46444] active:translate-y-[2px] active:shadow-[0_2px_0_#8F3923] cursor-pointer whitespace-nowrap"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Resume</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRestart}
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full border border-[#D4C6B1] bg-[#F4ECE0] px-6 text-sm font-semibold text-[#183044] transition-colors duration-150 hover:bg-[#ECE1D1] cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Restart</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleTitle}
+                className="mt-1 text-xs font-semibold text-[#5A6C7C] hover:text-[#183044] transition-colors py-1.5 cursor-pointer"
+              >
+                Back to Title
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GAME OVER KEEPSAKE CARD */}
+      {hud.phase === 'GAME_OVER' && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#0F2233]/32 px-4">
+          <div
+            className="overlay-enter w-full max-w-[340px] rounded-2xl border border-[#DFD3C0] bg-[#FBF7F0] p-6 sm:p-7 text-center shadow-[0_24px_60px_rgba(12,26,40,0.32)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gameover-title"
+          >
+            <div className="flex flex-col items-center">
+              <p className="text-xs font-semibold tracking-wide text-[#B55436]">
+                {hud.isNewBest ? 'New Best Flight' : hud.horizonName}
+              </p>
+              <h2 id="gameover-title" className="font-display mt-0.5 text-3xl font-extrabold text-[#183044]">
+                Flight Complete
+              </h2>
+            </div>
+
+            {hud.medal !== 'none' && (
+              <div className="mt-4 flex justify-center">
+                <MedalBadge tier={hud.medal} />
+              </div>
+            )}
+
+            {/* Clean tabular score breakdown separated by hairline rules */}
+            <div className="mt-5 grid grid-cols-3 divide-x divide-[#E5DAC8] border-y border-[#E5DAC8] py-3.5">
+              <div className="flex flex-col items-center px-2">
+                <span className="text-[11px] font-semibold text-[#6A7B8B]">Score</span>
+                <span className="font-display mt-0.5 text-2xl font-bold tabular-nums text-[#183044]">
+                  {hud.score}
+                </span>
+              </div>
+              <div className="flex flex-col items-center px-2">
+                <span className="text-[11px] font-semibold text-[#6A7B8B]">Best</span>
+                <span className="font-display mt-0.5 text-2xl font-bold tabular-nums text-[#C95B3C]">
+                  {hud.bestScore}
+                </span>
+              </div>
+              <div className="flex flex-col items-center px-2">
+                <span className="text-[11px] font-semibold text-[#6A7B8B]">Coins</span>
+                <span className="font-display mt-0.5 text-2xl font-bold tabular-nums text-[#9B6E18]">
+                  {hud.coins}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-col items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRestart}
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#C95B3C] px-6 text-base font-bold text-[#FFFBF4] shadow-[0_5px_0_#8F3923,0_10px_20px_rgba(20,34,48,0.18)] transition-all duration-150 hover:bg-[#D46444] active:translate-y-[2px] active:shadow-[0_3px_0_#8F3923] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#C95B3C] cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Play Again</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleTitle}
+                className="mt-1 text-xs font-semibold text-[#5A6C7C] hover:text-[#183044] transition-colors py-1.5 cursor-pointer"
+              >
+                Title Screen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
