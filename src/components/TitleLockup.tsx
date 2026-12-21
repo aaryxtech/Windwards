@@ -45,13 +45,13 @@ export function TitleLockup({ isLight }: TitleLockupProps) {
 
       {/* Bespoke serif display lockup */}
       <svg
-        viewBox="0 0 420 96"
-        className="w-[min(82vw,390px)] h-auto overflow-visible"
+        viewBox="0 0 460 96"
+        className="w-[min(86vw,430px)] h-auto overflow-visible"
         role="img"
-        aria-label="Windward"
+        aria-label="Windwards"
       >
         <text
-          x="210"
+          x="230"
           y="72"
           textAnchor="middle"
           fill={fill}
@@ -68,7 +68,7 @@ export function TitleLockup({ isLight }: TitleLockupProps) {
               : 'drop-shadow(0 6px 20px rgba(255, 250, 238, 0.72)) drop-shadow(0 2px 6px rgba(14, 30, 44, 0.16))',
           }}
         >
-          Windward
+          Windwards
         </text>
       </svg>
     </div>

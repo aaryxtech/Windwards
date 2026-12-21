@@ -11,7 +11,7 @@ interface SplashScreenProps {
   onDone: () => void;
 }
 
-const BRAND_TEXT = 'Windward';
+const BRAND_TEXT = 'Windwards';
 const CHAR_INTERVAL_MS = 115;
 const HOLD_AFTER_TYPE_MS = 380;
 const FADE_OUT_MS = 560;
@@ -32,7 +32,7 @@ export function SplashScreen({ progress, assetsReady, onDone }: SplashScreenProp
   const [leaving, setLeaving] = useState(false);
   const [splashBg] = useState<string>(readInitialSplashBg);
 
-  // Typewriter reveal for "Windward"
+  // Typewriter reveal for "Windwards"
   useEffect(() => {
     let timer: number | undefined;
     const step = (next: number) => {
@@ -72,7 +72,7 @@ export function SplashScreen({ progress, assetsReady, onDone }: SplashScreenProp
       className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#0E2233] px-6 transition-opacity duration-[560ms] ease-out ${
         leaving ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
-      aria-label="Loading Windward"
+      aria-label="Loading Windwards"
       role="status"
     >
       {/* Full-bleed continuous coastal backdrop matching the active game world */}

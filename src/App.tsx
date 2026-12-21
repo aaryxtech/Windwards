@@ -132,7 +132,7 @@ export default function App() {
       <canvas
         ref={canvasRef}
         className="block w-full h-full cursor-pointer touch-none"
-        aria-label="Windward game canvas"
+        aria-label="Windwards game canvas"
       />
 
       {/* Perimeter Top Controls — No backdrop-filter over canvas */}
@@ -211,7 +211,7 @@ export default function App() {
       {/* TITLE SCREEN — Staged directly over live sunlit coastal autopilot world */}
       {hud.phase === 'TITLE' && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-between px-6 pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:py-11">
-          {/* Top spacer so Windward stays visually balanced in true center */}
+          {/* Top spacer so Windwards stays visually balanced in true center */}
           <div className="h-4 sm:h-10 shrink-0" aria-hidden="true" />
 
           {/* Centered Title Lockup */}
