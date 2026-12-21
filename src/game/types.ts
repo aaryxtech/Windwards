@@ -2,6 +2,8 @@ export type GamePhase = 'TITLE' | 'READY' | 'PLAYING' | 'PAUSED' | 'DYING' | 'GA
 
 export type DifficultyMode = 'classic' | 'breeze';
 
+export type ControlMode = 'normal' | 'echo';
+
 export type MedalTier = 'none' | 'driftwood' | 'bronze' | 'silver' | 'gold' | 'sunlit';
 
 export interface HudSnapshot {
@@ -14,6 +16,7 @@ export interface HudSnapshot {
   isNewBest: boolean;
   isNightUi: boolean;
   mode: DifficultyMode;
+  controlMode: ControlMode;
   muted: boolean;
   medal: MedalTier;
   horizonName: string;

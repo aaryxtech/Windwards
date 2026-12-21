@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { Hand, Mic, Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
 import { MedalBadge } from './components/MedalBadge';
 import { SplashScreen } from './components/SplashScreen';
 import { TitleLockup } from './components/TitleLockup';
+import { VoiceMeter, VoiceMeterHandle } from './components/VoiceMeter';
 import { WindwardEngine } from './game/engine';
 import { DifficultyMode, HudSnapshot } from './game/types';
 
@@ -16,6 +17,7 @@ const INITIAL_HUD: HudSnapshot = {
   isNewBest: false,
   isNightUi: false,
   mode: 'classic',
+  controlMode: 'normal',
   muted: false,
   medal: 'none',
   horizonName: 'Morning Breeze',
@@ -25,11 +27,15 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<WindwardEngine | null>(null);
+  const voiceMeterRef = useRef<VoiceMeterHandle | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [scorePopKey, setScorePopKey] = useState(0);
   const [loadProgress, setLoadProgress] = useState(0.08);
   const [assetsReady, setAssetsReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+  const [showModePicker, setShowModePicker] = useState(false);
+  const [echoConnecting, setEchoConnecting] = useState(false);
+  const [echoError, setEchoError] = useState<string | null>(null);
   const prevScoreRef = useRef(0);
 
   const handleSplashDone = useCallback(() => {
@@ -57,14 +63,52 @@ export default function App() {
         }
       }
     );
+    engine.setVoiceSampleCallback((level, lifted) => {
+      voiceMeterRef.current?.update(level, lifted);
+    });
+    engine.setModeSelectRequestCallback(() => {
+      setEchoError(null);
+      setShowModePicker(true);
+    });
     engineRef.current = engine;
     return () => {
+      engine.setVoiceSampleCallback(undefined);
+      engine.setModeSelectRequestCallback(undefined);
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
 
-  const handlePlay = () => engineRef.current?.startGame();
+  const handlePlay = () => {
+    setEchoError(null);
+    setShowModePicker(true);
+  };
+  const handleSelectNormal = () => {
+    setShowModePicker(false);
+    setEchoError(null);
+    engineRef.current?.startNormalMode();
+  };
+  const handleSelectEcho = async () => {
+    if (echoConnecting) return;
+    setEchoError(null);
+    setEchoConnecting(true);
+    const engine = engineRef.current;
+    if (!engine) {
+      setEchoConnecting(false);
+      return;
+    }
+    const res = await engine.startEchoMode();
+    setEchoConnecting(false);
+    if (res.ok) {
+      setShowModePicker(false);
+    } else if (res.reason === 'denied') {
+      setEchoError('Microphone permission denied. Please allow mic access or choose Normal mode.');
+    } else if (res.reason === 'unsupported') {
+      setEchoError('No microphone detected on this device. Please choose Normal mode.');
+    } else {
+      setEchoError('Could not start microphone. Please try again or choose Normal mode.');
+    }
+  };
   const handleRestart = () => engineRef.current?.restartGame();
   const handleTitle = () => engineRef.current?.returnToTitle();
   const handlePauseToggle = () => engineRef.current?.togglePause();
@@ -234,7 +278,114 @@ export default function App() {
         </div>
       )}
 
-      {/* READY STATE — Calm hover waiting for first tap */}
+      {/* Live Voice Meter HUD in Echo Mode */}
+      {isActiveRun && hud.controlMode === 'echo' && (
+        <div className="pointer-events-none absolute left-4 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:left-6 sm:bottom-6 z-10">
+          <VoiceMeter
+            ref={voiceMeterRef}
+            isNightUi={hud.isNightUi}
+          />
+        </div>
+      )}
+
+      {/* Mode Selection Modal: Recommend Normal vs Echo (Voice Control) */}
+      {hud.phase === 'TITLE' && showModePicker && (
+        <div
+          className="absolute inset-0 z-20 flex items-center justify-center bg-[#0F2233]/42 px-4"
+          onClick={() => {
+            if (!echoConnecting) {
+              setShowModePicker(false);
+              setEchoError(null);
+            }
+          }}
+        >
+          <div
+            className="overlay-enter relative w-full max-w-[360px] rounded-2xl border border-[#DFD3C0] bg-[#FBF7F0] p-6 shadow-[0_24px_60px_rgba(12,26,40,0.34)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mode-picker-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                if (!echoConnecting) {
+                  setShowModePicker(false);
+                  setEchoError(null);
+                }
+              }}
+              aria-label="Close mode selector"
+              className="absolute right-3.5 top-3.5 flex h-8 w-8 items-center justify-center rounded-full text-[#5A6C7C] transition-colors hover:bg-[#EDE4D5] hover:text-[#183044] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="text-center">
+              <p className="text-xs font-semibold tracking-wide text-[#B55436]">
+                Choose How You Fly
+              </p>
+              <h2 id="mode-picker-title" className="font-display mt-0.5 text-2xl sm:text-3xl font-extrabold text-[#183044]">
+                Select Mode
+              </h2>
+            </div>
+
+            <div className="mt-5 flex flex-col gap-3">
+              {/* Option 1: Normal (Tap / Space) */}
+              <button
+                type="button"
+                disabled={echoConnecting}
+                onClick={handleSelectNormal}
+                className="group flex w-full items-center gap-4 rounded-xl border border-[#DFD3C0] bg-[#FFFBF4] p-4 text-left shadow-[0_3px_0_#E3D6C3] transition-all duration-150 hover:border-[#C95B3C] hover:bg-white active:translate-y-[2px] active:shadow-[0_1px_0_#E3D6C3] disabled:opacity-60 cursor-pointer"
+              >
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#C95B3C]/14 text-[#C95B3C] transition-transform duration-150 group-hover:scale-105">
+                  <Hand className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-display text-lg font-bold text-[#183044]">Normal</div>
+                  <p className="text-xs font-medium text-[#5A6C7C]">
+                    Tap screen or press Space to fly
+                  </p>
+                </div>
+                <Play className="h-4 w-4 shrink-0 fill-[#C95B3C] text-[#C95B3C] transition-transform duration-150 group-hover:translate-x-[2px]" />
+              </button>
+
+              {/* Option 2: Echo (Voice Control + Live Voice Meter) */}
+              <button
+                type="button"
+                disabled={echoConnecting}
+                onClick={handleSelectEcho}
+                className="group flex w-full items-center gap-4 rounded-xl border border-[#B9D5DA] bg-[#F2FAFB] p-4 text-left shadow-[0_3px_0_#C8DFE3] transition-all duration-150 hover:border-[#2D7F94] hover:bg-white active:translate-y-[2px] active:shadow-[0_1px_0_#C8DFE3] disabled:opacity-70 cursor-pointer"
+              >
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#2D7F94]/16 text-[#21697C] transition-transform duration-150 group-hover:scale-105">
+                  <Mic className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-display text-lg font-bold text-[#183044]">
+                    Echo {echoConnecting ? '…' : ''}
+                  </div>
+                  <p className="text-xs font-medium text-[#4A6875]">
+                    {echoConnecting
+                      ? 'Requesting microphone access…'
+                      : 'Use your voice to move the bird'}
+                  </p>
+                </div>
+                <Play className="h-4 w-4 shrink-0 fill-[#21697C] text-[#21697C] transition-transform duration-150 group-hover:translate-x-[2px]" />
+              </button>
+            </div>
+
+            {echoError && (
+              <p
+                role="alert"
+                className="mt-3.5 rounded-lg border border-[#E0A99B] bg-[#FDEEE9] px-3 py-2 text-center text-xs font-medium text-[#8F3923]"
+              >
+                {echoError}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* READY STATE — Calm hover waiting for first tap or voice */}
       {hud.phase === 'READY' && (
         <div className="pointer-events-none absolute inset-x-0 top-[21%] flex flex-col items-center px-4">
           <p
@@ -245,7 +396,7 @@ export default function App() {
                 : '0 2px 10px rgba(255, 250, 240, 0.85)',
             }}
           >
-            Tap or press Space
+            {hud.controlMode === 'echo' ? 'Speak or hum to fly' : 'Tap or press Space'}
           </p>
           <p
             className={`mt-1.5 text-xs sm:text-sm font-medium ${hudSubInkClass}`}
@@ -255,7 +406,11 @@ export default function App() {
                 : '0 1px 4px rgba(255, 250, 240, 0.72)',
             }}
           >
-            {hud.mode === 'breeze' ? 'Breeze pace · Gentle glide' : 'Thread the arches · Gather Sun Coins'}
+            {hud.controlMode === 'echo'
+              ? 'Watch the voice meter · Louder lifts higher'
+              : hud.mode === 'breeze'
+                ? 'Breeze pace · Gentle glide'
+                : 'Thread the arches · Gather Sun Coins'}
           </p>
         </div>
       )}

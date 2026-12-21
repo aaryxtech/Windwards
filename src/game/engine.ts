@@ -1,11 +1,13 @@
 import { SoundEngine } from './audio';
 import { blendPalettes, getPaletteAtProgress, rgbCss } from './palettes';
 import { createProceduralTextures, ProceduralTextures } from './textures';
+import { VoiceController, VoiceStartResult } from './voice';
 import {
   BirdState,
   Cloud,
   CloudPuff,
   Coin,
+  ControlMode,
   DifficultyMode,
   DistantBird,
   Feather,
@@ -79,7 +81,10 @@ export class WindwardEngine {
   private ctx: CanvasRenderingContext2D;
   private onHudChange: (snapshot: HudSnapshot) => void;
   private onLoadChange?: (progress: number, ready: boolean) => void;
+  private onVoiceSample?: (level: number, lifted: boolean) => void;
+  private onRequestModeSelect?: () => void;
   private audio: SoundEngine;
+  private voice: VoiceController;
   private textures: ProceduralTextures;
 
   private rafId: number | null = null;
@@ -98,6 +103,11 @@ export class WindwardEngine {
   private phase: GamePhase = 'TITLE';
   private prePausePhase: GamePhase = 'PLAYING';
   private mode: DifficultyMode = 'classic';
+  private controlMode: ControlMode = 'normal';
+  private echoReadyHold = 0;
+  private echoRingAccum = 0;
+  private echoLevel = 0;
+  private echoLifted = false;
   private score = 0;
   private coinsRun = 0;
   private totalCoins = 0;
@@ -194,6 +204,7 @@ export class WindwardEngine {
 
     this.modeBlend = this.mode === 'breeze' ? 1 : 0;
     this.audio = new SoundEngine(savedMuted);
+    this.voice = new VoiceController();
     this.textures = createProceduralTextures(ctx);
     this.currentPalette = getPaletteAtProgress(0, this.mode);
     this.bird = this.createBirdState();
@@ -656,21 +667,76 @@ export class WindwardEngine {
 
   // --- Public API for thin React shell ---
 
+  public setVoiceSampleCallback(cb?: (level: number, lifted: boolean) => void): void {
+    this.onVoiceSample = cb;
+  }
+
+  public setModeSelectRequestCallback(cb?: () => void): void {
+    this.onRequestModeSelect = cb;
+  }
+
+  public setVoiceSensitivity(value: number): void {
+    this.voice.setSensitivity(value);
+  }
+
+  public getVoiceSensitivity(): number {
+    return this.voice.getSensitivity();
+  }
+
   public startGame(): void {
     this.audio.unlock();
     this.audio.playClick();
     this.beginReadyRun();
   }
 
+  public startNormalMode(): void {
+    this.audio.unlock();
+    this.audio.playClick();
+    this.voice.stop();
+    this.controlMode = 'normal';
+    this.echoLevel = 0;
+    this.echoLifted = false;
+    this.onVoiceSample?.(0, false);
+    this.beginReadyRun();
+  }
+
+  public async startEchoMode(): Promise<VoiceStartResult> {
+    this.audio.unlock();
+    const res = await this.voice.start();
+    if (!res.ok) return res;
+    if (this.disposed) {
+      this.voice.stop();
+      return { ok: false, reason: 'error' };
+    }
+    this.audio.playClick();
+    this.controlMode = 'echo';
+    this.echoReadyHold = 0;
+    this.echoRingAccum = 0;
+    this.echoLevel = 0;
+    this.echoLifted = false;
+    this.beginReadyRun();
+    return { ok: true };
+  }
+
   public restartGame(): void {
     this.audio.unlock();
     this.audio.playClick();
+    if (this.controlMode === 'echo' && !this.voice.isActive()) {
+      void this.startEchoMode();
+      return;
+    }
     this.beginReadyRun();
   }
 
   public returnToTitle(): void {
     this.audio.unlock();
     this.audio.playClick();
+    this.voice.stop();
+    this.controlMode = 'normal';
+    this.echoLevel = 0;
+    this.echoLifted = false;
+    this.echoReadyHold = 0;
+    this.onVoiceSample?.(0, false);
     this.phase = 'TITLE';
     this.score = 0;
     this.coinsRun = 0;
@@ -736,10 +802,23 @@ export class WindwardEngine {
   public triggerPrimaryAction(): void {
     this.audio.unlock();
     if (this.phase === 'TITLE') {
-      this.beginReadyRun();
+      if (this.onRequestModeSelect) {
+        this.onRequestModeSelect();
+      } else {
+        this.beginReadyRun();
+      }
       return;
     }
     if (this.phase === 'READY') {
+      if (this.controlMode === 'echo') {
+        // Optional quick-start tap in Echo mode also works seamlessly
+        this.phase = 'PLAYING';
+        this.bird.vy = -210 * this.scale;
+        this.bird.wingFlapBoost = 0.7;
+        this.audio.setAmbientIntensity(0.8);
+        this.emitHud(true);
+        return;
+      }
       this.phase = 'PLAYING';
       this.performFlap();
       this.audio.setAmbientIntensity(0.85);
@@ -747,18 +826,23 @@ export class WindwardEngine {
       return;
     }
     if (this.phase === 'PLAYING') {
+      if (this.controlMode === 'echo') {
+        // In Echo mode, the player's voice drives the bird smoothly
+        return;
+      }
       // Immediate zero-latency flap so taps & Space feel ultra-responsive
       this.performFlap();
       this.inputBufferTimer = 0;
       return;
     }
     if (this.phase === 'GAME_OVER' && this.deathLockTimer <= 0) {
-      this.beginReadyRun();
+      this.restartGame();
     }
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.voice.stop();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -834,9 +918,16 @@ export class WindwardEngine {
     }
 
     if (code === 'Enter') {
-      if (this.phase === 'TITLE' || (this.phase === 'GAME_OVER' && this.deathLockTimer <= 0)) {
+      if (this.phase === 'TITLE') {
         e.preventDefault();
-        this.beginReadyRun();
+        if (this.onRequestModeSelect) {
+          this.onRequestModeSelect();
+        } else {
+          this.beginReadyRun();
+        }
+      } else if (this.phase === 'GAME_OVER' && this.deathLockTimer <= 0) {
+        e.preventDefault();
+        this.restartGame();
       } else if (this.phase === 'PAUSED') {
         e.preventDefault();
         this.togglePause();
@@ -1041,6 +1132,8 @@ export class WindwardEngine {
     this.inputBufferTimer = 0;
     this.splashTriggered = false;
     this.deathLockTimer = 0;
+    this.echoReadyHold = 0;
+    this.echoRingAccum = 0;
     this.targetSkyProgress = this.skyProgress;
 
     this.obstacles = [];
@@ -1327,6 +1420,18 @@ export class WindwardEngine {
   };
 
   private update(dt: number): void {
+    // Keep live voice meter responsive in Echo mode even while paused so players can tune mic sensitivity
+    if (this.controlMode === 'echo' && this.voice.isActive()) {
+      const sample = this.voice.sample(dt);
+      this.echoLevel = sample.level;
+      this.echoLifted = sample.lifted;
+      this.onVoiceSample?.(sample.level, sample.lifted);
+    } else if (this.echoLevel !== 0 || this.echoLifted) {
+      this.echoLevel = 0;
+      this.echoLifted = false;
+      this.onVoiceSample?.(0, false);
+    }
+
     if (this.phase === 'PAUSED') return;
 
     this.elapsed += dt;
@@ -1487,6 +1592,23 @@ export class WindwardEngine {
     this.bird.y = this.seaY * 0.44 + Math.sin(this.elapsed * 3.6) * 11 * this.scale;
     this.bird.vy = Math.cos(this.elapsed * 3.6) * 38 * this.scale;
     this.bird.targetAngle = clamp(this.bird.vy * 0.0018, -0.18, 0.18);
+
+    // In Echo mode, speaking or humming smoothly launches flight right off the hover
+    if (this.controlMode === 'echo' && this.echoLifted) {
+      this.echoReadyHold += dt;
+      this.bird.wingFlapBoost = Math.min(1, this.bird.wingFlapBoost + dt * 5);
+      if (this.echoReadyHold >= 0.08) {
+        this.phase = 'PLAYING';
+        this.bird.vy = -210 * this.scale;
+        this.bird.crestLag = 0.8;
+        this.audio.setAmbientIntensity(0.85);
+        this.emitHud(true);
+        return;
+      }
+    } else {
+      this.echoReadyHold = Math.max(0, this.echoReadyHold - dt * 2.5);
+    }
+
     // Keep columns softly idling ahead off-screen / waiting for first flap
     for (const obs of this.obstacles) {
       if (obs.x > this.bird.x + 360 * this.scale) {
@@ -1496,19 +1618,64 @@ export class WindwardEngine {
   }
 
   private updatePlaying(dt: number, phys: ReturnType<WindwardEngine['getPhysics']>): void {
-    // Handle buffered flap input cleanly
-    if (this.inputBufferTimer > 0) {
-      this.inputBufferTimer -= dt;
-      this.performFlap();
-      this.inputBufferTimer = 0;
-    }
+    if (this.controlMode === 'echo') {
+      // Proportional voice-controlled buoyant flight: soft hum glides gently, louder voice climbs briskly
+      const threshold = this.voice.getThreshold();
+      const s = this.scale;
+      const voiceGravity = phys.gravityDown * 0.56;
+      const voiceMaxFall = phys.maxFall * 0.68;
+      const voiceMaxClimb = -335 * s;
 
-    // Asymmetric buoyant flight physics: crisp climb, airy apex hang-time, gentle controlled descent
-    const absVy = Math.abs(this.bird.vy);
-    const baseGravity = this.bird.vy < 0 ? phys.gravityUp : phys.gravityDown;
-    const apexFactor = absVy < 95 * this.scale ? 0.62 : 1;
-    this.bird.vy = Math.min(this.bird.vy + baseGravity * apexFactor * dt, phys.maxFall);
-    this.bird.y += this.bird.vy * dt;
+      if (this.echoLevel >= threshold) {
+        const power = clamp((this.echoLevel - threshold) / (1 - threshold), 0, 1);
+        const shaped = Math.pow(power, 0.82);
+        const targetVy = -75 * s + shaped * (voiceMaxClimb + 75 * s);
+        const liftAccel = (1 - Math.exp(-dt * (9.5 + shaped * 8)));
+        this.bird.vy += (targetVy - this.bird.vy) * liftAccel;
+        this.bird.wingFlapBoost = Math.max(this.bird.wingFlapBoost, 0.35 + shaped * 0.65);
+
+        // Delicate acoustic ring pulse from the bird while voice is lifting it
+        this.echoRingAccum += dt * (2.6 + shaped * 5.2);
+        if (this.echoRingAccum >= 1) {
+          this.echoRingAccum = 0;
+          this.particles.push({
+            x: this.bird.x + 4 * s,
+            y: this.bird.y,
+            vx: -phys.speed * 0.25,
+            vy: 0,
+            size: (12 + shaped * 8) * s,
+            rot: 0,
+            vRot: 0,
+            life: 0.42,
+            maxLife: 0.42,
+            color: shaped > 0.58 ? '#FFE08A' : '#8ADAE8',
+            kind: 'ring',
+            gravity: 0,
+            drag: 0,
+          });
+        }
+      } else {
+        // Soft buoyant descent between voice bursts so players catch their breath cleanly
+        const partialSupport = (this.echoLevel / Math.max(0.01, threshold)) * 0.35;
+        this.bird.vy = Math.min(this.bird.vy + voiceGravity * (1 - partialSupport) * dt, voiceMaxFall);
+        this.echoRingAccum = Math.min(this.echoRingAccum, 0.4);
+      }
+      this.bird.y += this.bird.vy * dt;
+    } else {
+      // Handle buffered flap input cleanly
+      if (this.inputBufferTimer > 0) {
+        this.inputBufferTimer -= dt;
+        this.performFlap();
+        this.inputBufferTimer = 0;
+      }
+
+      // Asymmetric buoyant flight physics: crisp climb, airy apex hang-time, gentle controlled descent
+      const absVy = Math.abs(this.bird.vy);
+      const baseGravity = this.bird.vy < 0 ? phys.gravityUp : phys.gravityDown;
+      const apexFactor = absVy < 95 * this.scale ? 0.62 : 1;
+      this.bird.vy = Math.min(this.bird.vy + baseGravity * apexFactor * dt, phys.maxFall);
+      this.bird.y += this.bird.vy * dt;
+    }
 
     // Gentle sky ceiling clamp so players never lose sight of the bird
     const ceiling = 26 * this.scale;
@@ -1767,7 +1934,7 @@ export class WindwardEngine {
 
   private emitHud(force: boolean): void {
     const isNightUi = this.currentPalette.uiInkLight;
-    const key = `${this.phase}|${this.score}|${this.coinsRun}|${this.streak}|${this.mode}|${this.audio.isMuted()}|${isNightUi}|${this.isNewBest}`;
+    const key = `${this.phase}|${this.score}|${this.coinsRun}|${this.streak}|${this.mode}|${this.controlMode}|${this.audio.isMuted()}|${isNightUi}|${this.isNewBest}`;
     if (!force && key === this.lastHudKey) return;
     this.lastHudKey = key;
     this.onHudChange({
@@ -1780,6 +1947,7 @@ export class WindwardEngine {
       isNewBest: this.isNewBest,
       isNightUi,
       mode: this.mode,
+      controlMode: this.controlMode,
       muted: this.audio.isMuted(),
       medal: getMedal(this.score),
       horizonName: this.currentPalette.name,
