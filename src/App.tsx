@@ -452,7 +452,7 @@ export default function App() {
                 onClick={handleTitle}
                 className="mt-1 text-xs font-semibold text-[#5A6C7C] hover:text-[#183044] transition-colors py-1.5 cursor-pointer"
               >
-                Back to Title
+                Back to Home
               </button>
             </div>
           </div>
