@@ -26,9 +26,9 @@ import {
 import classicSkyUrl from '../assets/images/coastal_seamless_classic_loop.jpg';
 import breezeSkyUrl from '../assets/images/coastal_seamless_breeze_loop.jpg';
 import limestoneUrl from '../assets/images/limestone_column_tex_1797803794157.jpg';
-import kingfisherUpUrl from '../assets/images/kingfisher_up_1797804301202.jpg';
-import kingfisherMidUrl from '../assets/images/kingfisher_mid_1797804329547.jpg';
-import kingfisherDownUrl from '../assets/images/kingfisher_down_1797804328293.jpg';
+import kingfisherUpUrl from '../assets/images/kingfisher_up_clean.webp';
+import kingfisherMidUrl from '../assets/images/kingfisher_mid_clean.webp';
+import kingfisherDownUrl from '../assets/images/kingfisher_down_clean.webp';
 
 const STORAGE_BEST_CLASSIC = 'windward_best_classic_v1';
 const STORAGE_BEST_BREEZE = 'windward_best_breeze_v1';
@@ -159,8 +159,9 @@ export class WindwardEngine {
   private glowDayCanvas: HTMLCanvasElement | null = null;
   private glowSunsetCanvas: HTMLCanvasElement | null = null;
   private glowNightCanvas: HTMLCanvasElement | null = null;
-  // Chroma-keyed transparent Kingfisher animation frames (0: UP, 1: MID/GLIDE, 2: DOWN)
+  // Pre-matted 4K transparent Kingfisher frames (0: UP, 1: MID/GLIDE, 2: DOWN) + zero-lag TOD tint cache
   private kingfisherFrames: (HTMLCanvasElement | null)[] = [null, null, null];
+  private birdTintCache = new Map<HTMLCanvasElement, { key: string; canvas: HTMLCanvasElement }>();
   private loadErrors = new Set<string>();
   private deferredTimers: number[] = [];
   private bakeQueue: (() => void)[] = [];
@@ -528,66 +529,24 @@ export class WindwardEngine {
   }
 
   /**
-   * Studio-grade soft chroma-key + magenta edge despill extractor.
-   * Downscales to 512px wide (still 3x+ supersampled above rendered bird size on phones/PCs!)
-   * so extraction runs 4x faster and uses 4x less GPU VRAM with razor-sharp feather rims.
+   * Copies a studio-matted, micro-sharpened transparent WebP kingfisher frame onto a fast GPU canvas.
+   * Keeps full native 1020px clarity on desktop/tablet and 720px (still 4x+ supersampled!) on phones
+   * so feathers stay razor-sharp at 4K with zero JS pixel-loop delay and minimal VRAM.
    */
   private extractChromaCutout(img: HTMLImageElement): HTMLCanvasElement {
-    const maxW = 512;
-    const ratio = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
-    const w = Math.max(1, Math.round(img.naturalWidth * ratio));
-    const h = Math.max(1, Math.round(img.naturalHeight * ratio));
-
+    const maxW = this.w < 768 ? 720 : 1020;
+    const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
     const off = document.createElement('canvas');
     off.width = w;
     off.height = h;
-    const octx = off.getContext('2d', { willReadFrequently: true });
-    if (!octx) return off;
-
-    octx.imageSmoothingEnabled = true;
-    octx.imageSmoothingQuality = 'high';
-    octx.drawImage(img, 0, 0, w, h);
-
-    const imgData = octx.getImageData(0, 0, w, h);
-    const data = imgData.data;
-
-    const keyLow = 20;   // <= 20: 100% opaque real plumage
-    const keyHigh = 86;  // >= 86: 100% transparent background
-    const range = keyHigh - keyLow;
-
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-
-      const magentaScore = Math.min(r - g, b - g);
-      if (magentaScore >= keyHigh) {
-        data[i + 3] = 0;
-        continue;
-      }
-
-      if (magentaScore > keyLow) {
-        // Smoothstep anti-aliased edge feathering across individual feather barbs
-        const u = (keyHigh - magentaScore) / range;
-        const smooth = u * u * (3 - 2 * u);
-        data[i + 3] = Math.round(smooth * 255);
-      }
-
-      // Clean magenta spill on edge pixels without distorting genuine cobalt/orange plumage
-      if (magentaScore > 6) {
-        const spill = Math.min(1, (magentaScore - 6) / 68);
-        // Pull red channel back cleanly toward max(g, ...) on pink-fringed rims
-        const targetR = g + Math.max(0, r - b) * 0.65;
-        data[i] = Math.round(r + (Math.min(r, targetR) - r) * spill);
-        // Pull excess magenta blue back only if pixel isn't clearly blue feathering
-        if (r >= b * 0.85) {
-          const targetB = g + Math.max(0, b - r) * 0.5;
-          data[i + 2] = Math.round(b + (Math.min(b, targetB) - b) * spill * 0.85);
-        }
-      }
+    const octx = off.getContext('2d');
+    if (octx) {
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = 'high';
+      octx.drawImage(img, 0, 0, w, h);
     }
-
-    octx.putImageData(imgData, 0, 0);
     return off;
   }
 
@@ -3471,31 +3430,41 @@ export class WindwardEngine {
 
   private drawBirdWaterShadow(ctx: CanvasRenderingContext2D): void {
     const dist = Math.max(0, this.seaY - this.bird.y);
-    const t = clamp(1 - dist / (this.seaY * 0.9), 0.12, 1);
+    const heightNorm = clamp(dist / (this.seaY * 0.92), 0, 1);
+    const strength = (1 - heightNorm) * (1 - heightNorm * 0.45);
+    if (strength < 0.04) return;
+    const s = this.scale;
+    const sway = Math.sin(this.elapsed * 5.2) * (1.8 + heightNorm * 3.5) * s;
+    const rx = (22 + heightNorm * 28) * s;
+    const ry = (3.4 + heightNorm * 3.2) * s;
+
     ctx.save();
-    ctx.fillStyle = `rgba(12, 34, 48, ${(0.28 * t).toFixed(3)})`;
+    ctx.fillStyle = `rgba(6, 22, 36, ${(0.26 * strength).toFixed(3)})`;
     ctx.beginPath();
-    ctx.ellipse(this.bird.x, this.seaY + 5 * this.scale, (14 + (1 - t) * 18) * this.scale, (3.2 + (1 - t) * 2) * this.scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(this.bird.x + sway, this.seaY + 5 * s, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
   private drawBirdTrail(ctx: CanvasRenderingContext2D): void {
     const trail = this.bird.trail;
-    if (trail.length < 3) return;
+    if (trail.length < 4) return;
     const isGolden = this.streak >= 2 || this.bird.shimmer > 0.15;
 
+    // Whisper-thin translucent coastal slipstream ribbon slicing off the wingtips
     ctx.save();
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     for (let i = 0; i < trail.length - 1; i++) {
       const p0 = trail[i];
       const p1 = trail[i + 1];
       const ratio = 1 - i / trail.length;
-      const alpha = ratio * Math.min(p0.life, 1) * (isGolden ? 0.34 : 0.14);
+      const alpha = ratio * ratio * Math.min(p0.life, 1) * (isGolden ? 0.24 : 0.085);
+      if (alpha < 0.008) continue;
       ctx.strokeStyle = isGolden
-        ? `rgba(255, 232, 162, ${alpha.toFixed(3)})`
-        : `rgba(248, 252, 255, ${alpha.toFixed(3)})`;
-      ctx.lineWidth = (1.2 + ratio * 3.8) * this.scale;
+        ? `rgba(255, 228, 152, ${alpha.toFixed(3)})`
+        : `rgba(244, 250, 255, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = (0.7 + ratio * 2.1) * this.scale;
       ctx.beginPath();
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p1.x, p1.y);
@@ -3556,70 +3525,111 @@ export class WindwardEngine {
         ctx.fill();
       }
 
-      // Compute continuous wing pose index across [0=UP, 1=MID, 2=DOWN]
-      let frameA: HTMLCanvasElement;
-      let frameB: HTMLCanvasElement;
-      let blendT = 0;
+      // Biomechanical wingbeat progression: crisp hold on key silhouettes + brief natural shutter-motion sweep between poses
+      let primaryFrame: HTMLCanvasElement;
+      let sweepFrame: HTMLCanvasElement | null = null;
+      let sweepAlpha = 0;
+      let dynSqX = 1;
+      let dynSqY = 1;
 
       if (isGliding) {
-        // Hold sleek soaring glide pose with subtle living micro-bob
-        frameA = fMid;
-        frameB = fUp;
-        blendT = 0.08 + 0.08 * Math.sin(this.elapsed * 3.8);
+        // Real soaring kingfisher glide: wide level wings with delicate micro-breathing lift
+        primaryFrame = fMid;
+        const glideBob = Math.sin(this.elapsed * 4.2) * 0.025;
+        dynSqX = 1 + glideBob * 0.4;
+        dynSqY = 1 - glideBob;
       } else {
-        // Map asymmetric wingStroke (+1 high -> -1 low) cleanly across the 3 photographic poses
         const posePos = clamp((1 - Math.max(-1, Math.min(1, wingStroke))) * 1.0, 0, 2); // 0=UP, 1=MID, 2=DOWN
-        if (posePos <= 1) {
-          frameA = fUp;
-          frameB = fMid;
-          blendT = posePos;
+        // Subtle aerodynamic body-stretch/compression synced to wing sweep
+        const strokeVel = Math.sin(phaseNorm * Math.PI * 2);
+        dynSqX = 1 + Math.abs(strokeVel) * 0.028;
+        dynSqY = 1 - Math.abs(strokeVel) * 0.032;
+
+        if (posePos < 0.72) {
+          primaryFrame = fUp;
+          if (posePos > 0.52) {
+            sweepFrame = fMid;
+            sweepAlpha = ((posePos - 0.52) / 0.2) * 0.34;
+          }
+        } else if (posePos > 1.28) {
+          primaryFrame = fDown;
+          if (posePos < 1.48) {
+            sweepFrame = fMid;
+            sweepAlpha = ((1.48 - posePos) / 0.2) * 0.34;
+          }
         } else {
-          frameA = fMid;
-          frameB = fDown;
-          blendT = posePos - 1;
+          primaryFrame = fMid;
+          if (posePos < 0.88) {
+            sweepFrame = fUp;
+            sweepAlpha = ((0.88 - posePos) / 0.16) * 0.26;
+          } else if (posePos > 1.12) {
+            sweepFrame = fDown;
+            sweepAlpha = ((posePos - 1.12) / 0.16) * 0.26;
+          }
         }
       }
 
-      // Scale & anchor exactly around the Kingfisher's torso center (0.51w, 0.62h in source 16:9 photos)
-      const drawW = 148 * s;
-      const drawH = drawW * (9 / 16);
-      const dx = -drawW * 0.51;
-      const dy = -drawH * 0.62;
+      // Exact torso-locked anchor for the full-detail 1020x684 studio WebP sprites
+      const drawW = 122 * s;
+      const drawH = drawW * (684 / 1020);
+      const dx = -drawW * 0.5351;
+      const dy = -drawH * 0.6056;
 
-      // Zero per-frame ctx.filter (massive mobile 60fps boost — keeps every 4K feather razor-sharp!)
-      const nightWeight = clamp(1 - this.currentPalette.celestialAlpha, 0, 1);
+      ctx.scale(dynSqX, dynSqY);
 
-      // Subtle optical motion-blur wing ghost on vigorous downstroke snaps
-      if (!isGliding && phaseNorm < 0.34 && (b.wingFlapBoost > 0.16 || b.vy < -50 * this.scale)) {
-        ctx.save();
-        ctx.globalAlpha = 0.2 + b.wingFlapBoost * 0.16;
-        ctx.translate(-3 * s, -2 * s);
-        ctx.drawImage(frameA, dx, dy, drawW, drawH);
-        ctx.restore();
-      }
-
-      // Smooth photorealistic crossfade between consecutive real feather poses (zero sky bleed!)
-      const easeT = blendT * blendT * (3 - 2 * blendT);
-      if (easeT < 0.5) {
-        ctx.globalAlpha = 1;
-        ctx.drawImage(frameA, dx, dy, drawW, drawH);
-        if (easeT > 0.04) {
-          ctx.globalAlpha = Math.min(1, easeT * 1.25);
-          ctx.drawImage(frameB, dx, dy, drawW, drawH);
+      // Zero-lag cached time-of-day feather grading: source-atop only refreshes when Sunset/Night bucket shifts (~1x/sec)
+      const tod = this.getTimeOfDayWeights();
+      const sBucket = Math.round(tod.sunset * 20);
+      const nBucket = Math.round(tod.night * 20);
+      const needsGrade = sBucket > 0 || nBucket > 0;
+      const todKey = `${sBucket}|${nBucket}`;
+      const drawGraded = (frame: HTMLCanvasElement, alpha: number) => {
+        if (!needsGrade) {
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(frame, dx, dy, drawW, drawH);
+          return;
         }
-      } else {
-        ctx.globalAlpha = 1;
-        ctx.drawImage(frameB, dx, dy, drawW, drawH);
-        if (easeT < 0.96) {
-          ctx.globalAlpha = Math.min(1, (1 - easeT) * 1.25);
-          ctx.drawImage(frameA, dx, dy, drawW, drawH);
+        let cached = this.birdTintCache.get(frame);
+        if (!cached || cached.key !== todKey) {
+          const tw = Math.max(1, frame.width);
+          const th = Math.max(1, frame.height);
+          const c = cached?.canvas ?? document.createElement('canvas');
+          if (c.width !== tw || c.height !== th) {
+            c.width = tw;
+            c.height = th;
+          }
+          const tctx = c.getContext('2d');
+          if (!tctx) {
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(frame, dx, dy, drawW, drawH);
+            return;
+          }
+          tctx.globalCompositeOperation = 'source-over';
+          tctx.clearRect(0, 0, tw, th);
+          tctx.drawImage(frame, 0, 0, tw, th);
+          tctx.globalCompositeOperation = 'source-atop';
+          if (sBucket > 0) {
+            tctx.fillStyle = `rgba(255, 162, 86, ${((sBucket / 20) * 0.34).toFixed(3)})`;
+            tctx.fillRect(0, 0, tw, th);
+          }
+          if (nBucket > 0) {
+            tctx.fillStyle = `rgba(34, 58, 112, ${((nBucket / 20) * 0.56).toFixed(3)})`;
+            tctx.fillRect(0, 0, tw, th);
+          }
+          tctx.globalCompositeOperation = 'source-over';
+          cached = { key: todKey, canvas: c };
+          this.birdTintCache.set(frame, cached);
         }
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(cached.canvas, dx, dy, drawW, drawH);
+      };
+
+      // Fast GPU hardware bilinear draw (pre-sharpened WebP stays razor-sharp at 4K with zero stutter)
+      drawGraded(primaryFrame, 1);
+      if (sweepFrame && sweepAlpha > 0.03) {
+        drawGraded(sweepFrame, sweepAlpha);
       }
       ctx.globalAlpha = 1;
-      if (nightWeight > 0.22) {
-        // Ultra-fast subtle atmospheric dimming cue on dark nights without software filter stalls
-        ctx.globalAlpha = 1;
-      }
 
       ctx.restore();
       return;
