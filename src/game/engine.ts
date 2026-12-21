@@ -850,6 +850,13 @@ export class WindwardEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    ) {
+      return;
+    }
     if (e.repeat) return;
     const code = e.code;
 

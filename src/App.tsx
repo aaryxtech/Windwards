@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Hand, Mic, Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
+import { Hand, Mic, Pause, Play, RotateCcw, Settings, Trophy, Volume2, VolumeX, X } from 'lucide-react';
+import { LeaderboardModal } from './components/LeaderboardModal';
 import { MedalBadge } from './components/MedalBadge';
+import { SettingsModal } from './components/SettingsModal';
 import { SplashScreen } from './components/SplashScreen';
 import { TitleLockup } from './components/TitleLockup';
 import { VoiceMeter, VoiceMeterHandle } from './components/VoiceMeter';
 import { WindwardEngine } from './game/engine';
+import {
+  addLeaderboardEntry,
+  clearLeaderboard,
+  LeaderboardEntry,
+  loadLeaderboard,
+  loadPlayerName,
+  savePlayerName,
+} from './game/storage';
 import { DifficultyMode, HudSnapshot } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -36,7 +46,17 @@ export default function App() {
   const [showModePicker, setShowModePicker] = useState(false);
   const [echoConnecting, setEchoConnecting] = useState(false);
   const [echoError, setEchoError] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [playerName, setPlayerName] = useState<string>(() => loadPlayerName());
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(() => loadLeaderboard());
+  const playerNameRef = useRef<string>(playerName);
+  const recordedRunRef = useRef<boolean>(false);
   const prevScoreRef = useRef(0);
+
+  useEffect(() => {
+    playerNameRef.current = playerName;
+  }, [playerName]);
 
   const handleSplashDone = useCallback(() => {
     engineRef.current?.setSplashActive(false);
@@ -53,6 +73,19 @@ export default function App() {
           setScorePopKey((k) => k + 1);
         }
         prevScoreRef.current = snapshot.score;
+        if (snapshot.phase === 'READY' || snapshot.phase === 'PLAYING' || snapshot.phase === 'TITLE') {
+          recordedRunRef.current = false;
+        } else if (snapshot.phase === 'GAME_OVER' && snapshot.score > 0 && !recordedRunRef.current) {
+          recordedRunRef.current = true;
+          const updated = addLeaderboardEntry({
+            name: playerNameRef.current || 'Pilot',
+            score: snapshot.score,
+            coins: snapshot.coins,
+            mode: snapshot.mode,
+            controlMode: snapshot.controlMode,
+          });
+          setLeaderboard(updated);
+        }
         setHud(snapshot);
       },
       (progress, ready) => {
@@ -114,6 +147,28 @@ export default function App() {
   const handlePauseToggle = () => engineRef.current?.togglePause();
   const handleMuteToggle = () => engineRef.current?.toggleMute();
   const handleModeSelect = (mode: DifficultyMode) => engineRef.current?.setMode(mode);
+  const handleOpenSettings = () => {
+    if (hud.phase === 'PLAYING' || hud.phase === 'READY') {
+      engineRef.current?.togglePause();
+    }
+    setShowLeaderboard(false);
+    setShowSettings(true);
+  };
+  const handleOpenLeaderboard = () => {
+    if (hud.phase === 'PLAYING' || hud.phase === 'READY') {
+      engineRef.current?.togglePause();
+    }
+    setShowSettings(false);
+    setLeaderboard(loadLeaderboard());
+    setShowLeaderboard(true);
+  };
+  const handleSaveName = (name: string) => {
+    const saved = savePlayerName(name);
+    setPlayerName(saved);
+  };
+  const handleClearLeaderboard = () => {
+    setLeaderboard(clearLeaderboard());
+  };
 
   const hudInkClass = hud.isNightUi ? 'text-[#FFF9EE]' : 'text-[#183044]';
   const hudSubInkClass = hud.isNightUi ? 'text-[#FFF9EE]/82' : 'text-[#183044]/78';
@@ -183,16 +238,34 @@ export default function App() {
           </div>
         )}
 
-        {/* Top-Right: Functional Audio & Pause buttons */}
-        <div className="pointer-events-auto flex items-center justify-end gap-2 min-w-[96px]">
+        {/* Top-Right: Leaderboard, Settings, Speaker & Pause controls */}
+        <div className="pointer-events-auto flex items-center justify-end gap-1.5 sm:gap-2 min-w-[96px]">
+          <button
+            type="button"
+            onClick={handleOpenLeaderboard}
+            aria-label="Open leaderboard"
+            title="Leaderboard"
+            className={`flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full border transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9643D] cursor-pointer ${iconBtnClass}`}
+          >
+            <Trophy className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenSettings}
+            aria-label="Open settings"
+            title="Settings"
+            className={`flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full border transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9643D] cursor-pointer ${iconBtnClass}`}
+          >
+            <Settings className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
+          </button>
           <button
             type="button"
             onClick={handleMuteToggle}
             aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
             title={hud.muted ? 'Unmute (M)' : 'Mute (M)'}
-            className={`flex h-11 w-11 items-center justify-center rounded-full border transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9643D] cursor-pointer ${iconBtnClass}`}
+            className={`flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full border transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9643D] cursor-pointer ${iconBtnClass}`}
           >
-            {hud.muted ? <VolumeX className="h-[18px] w-[18px]" /> : <Volume2 className="h-[18px] w-[18px]" />}
+            {hud.muted ? <VolumeX className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" /> : <Volume2 className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />}
           </button>
           {(hud.phase === 'PLAYING' || hud.phase === 'READY' || hud.phase === 'PAUSED') && (
             <button
@@ -200,9 +273,9 @@ export default function App() {
               onClick={handlePauseToggle}
               aria-label={hud.phase === 'PAUSED' ? 'Resume game' : 'Pause game'}
               title={hud.phase === 'PAUSED' ? 'Resume (P)' : 'Pause (P)'}
-              className={`flex h-11 w-11 items-center justify-center rounded-full border transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9643D] cursor-pointer ${iconBtnClass}`}
+              className={`flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full border transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9643D] cursor-pointer ${iconBtnClass}`}
             >
-              {hud.phase === 'PAUSED' ? <Play className="h-[18px] w-[18px] translate-x-[1px]" /> : <Pause className="h-[18px] w-[18px]" />}
+              {hud.phase === 'PAUSED' ? <Play className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] translate-x-[1px]" /> : <Pause className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />}
             </button>
           )}
         </div>
@@ -524,6 +597,24 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Settings Modal (Profile Name saved in localStorage) */}
+      {showSettings && (
+        <SettingsModal
+          playerName={playerName}
+          onSaveName={handleSaveName}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {/* Leaderboard Modal (backed by localStorage) */}
+      {showLeaderboard && (
+        <LeaderboardModal
+          entries={leaderboard}
+          onClear={handleClearLeaderboard}
+          onClose={() => setShowLeaderboard(false)}
+        />
       )}
 
       {/* Sleek Typewriter Splash Intro — holds until all 4K scene assets finish decoding & baking */}
