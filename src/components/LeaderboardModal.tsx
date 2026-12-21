@@ -1,32 +1,34 @@
 import { useState } from 'react';
-import { Trash2, Trophy, X } from 'lucide-react';
+import { Trophy, X } from 'lucide-react';
 import { LeaderboardEntry } from '../game/storage';
-import { DifficultyMode } from '../game/types';
 
-type FilterMode = 'all' | DifficultyMode;
+type FilterMode =
+  | 'all'
+  | 'classic/normal'
+  | 'classic/echo'
+  | 'breeze/normal'
+  | 'breeze/echo';
+
+const FILTER_TABS: { key: FilterMode; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'classic/normal', label: 'Classic/Normal' },
+  { key: 'classic/echo', label: 'Classic/Echo' },
+  { key: 'breeze/normal', label: 'Breeze/Normal' },
+  { key: 'breeze/echo', label: 'Breeze/Echo' },
+];
 
 interface LeaderboardModalProps {
   entries: LeaderboardEntry[];
-  onClear: () => void;
   onClose: () => void;
 }
 
-export function LeaderboardModal({ entries, onClear, onClose }: LeaderboardModalProps) {
+export function LeaderboardModal({ entries, onClose }: LeaderboardModalProps) {
   const [filter, setFilter] = useState<FilterMode>('all');
-  const [confirmClear, setConfirmClear] = useState(false);
 
   const visible =
-    filter === 'all' ? entries : entries.filter((item) => item.mode === filter);
-
-  const handleClearClick = () => {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      window.setTimeout(() => setConfirmClear(false), 3000);
-      return;
-    }
-    setConfirmClear(false);
-    onClear();
-  };
+    filter === 'all'
+      ? entries
+      : entries.filter((item) => `${item.mode}/${item.controlMode}` === filter);
 
   return (
     <div
@@ -34,7 +36,7 @@ export function LeaderboardModal({ entries, onClear, onClose }: LeaderboardModal
       onClick={onClose}
     >
       <div
-        className="overlay-enter relative flex max-h-[82dvh] w-full max-w-[380px] flex-col rounded-2xl border border-[#DFD3C0] bg-[#FBF7F0] p-6 shadow-[0_24px_60px_rgba(12,26,40,0.34)]"
+        className="overlay-enter relative flex max-h-[82dvh] w-full max-w-[400px] flex-col rounded-2xl border border-[#DFD3C0] bg-[#FBF7F0] p-6 shadow-[0_24px_60px_rgba(12,26,40,0.34)]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="leaderboard-title"
@@ -58,28 +60,28 @@ export function LeaderboardModal({ entries, onClear, onClose }: LeaderboardModal
           </h2>
         </div>
 
-        {/* Hairline underline mode filter */}
+        {/* Hairline underline mode filter: All + Classic/Normal, Classic/Echo, Breeze/Normal, Breeze/Echo */}
         <div
-          className="mt-4 flex items-center justify-center gap-6 border-b border-[#E5DAC8] text-xs font-bold"
+          className="mt-4 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 border-b border-[#E5DAC8] pb-2 text-[11px] font-bold"
           role="tablist"
-          aria-label="Filter leaderboard by pace"
+          aria-label="Filter leaderboard by mode"
         >
-          {(['all', 'classic', 'breeze'] as FilterMode[]).map((tab) => {
-            const active = filter === tab;
+          {FILTER_TABS.map((tab) => {
+            const active = filter === tab.key;
             return (
               <button
-                key={tab}
+                key={tab.key}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setFilter(tab)}
-                className={`-mb-px border-b-2 pb-2 capitalize transition-colors cursor-pointer ${
+                onClick={() => setFilter(tab.key)}
+                className={`whitespace-nowrap border-b-2 pb-1 transition-colors cursor-pointer ${
                   active
                     ? 'border-[#C95B3C] text-[#183044]'
                     : 'border-transparent text-[#6A7B8B] hover:text-[#183044]'
                 }`}
               >
-                {tab}
+                {tab.label}
               </button>
             );
           })}
@@ -117,7 +119,7 @@ export function LeaderboardModal({ entries, onClear, onClose }: LeaderboardModal
                         {entry.name}
                       </div>
                       <div className="text-[11px] font-medium capitalize text-[#6A7B8B]">
-                        {entry.mode} · {entry.controlMode}
+                        {entry.mode}/{entry.controlMode}
                         {entry.coins > 0 ? ` · ${entry.coins} ${entry.coins === 1 ? 'Coin' : 'Coins'}` : ''}
                       </div>
                     </div>
@@ -130,21 +132,6 @@ export function LeaderboardModal({ entries, onClear, onClose }: LeaderboardModal
             </ol>
           )}
         </div>
-
-        {entries.length > 0 && (
-          <div className="mt-3 flex justify-center border-t border-[#E5DAC8] pt-3">
-            <button
-              type="button"
-              onClick={handleClearClick}
-              className={`inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                confirmClear ? 'text-[#B43D29]' : 'text-[#6A7B8B] hover:text-[#183044]'
-              }`}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>{confirmClear ? 'Tap again to clear all' : 'Clear Leaderboard'}</span>
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

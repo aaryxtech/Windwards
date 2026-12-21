@@ -9,7 +9,6 @@ import { VoiceMeter, VoiceMeterHandle } from './components/VoiceMeter';
 import { WindwardEngine } from './game/engine';
 import {
   addLeaderboardEntry,
-  clearLeaderboard,
   LeaderboardEntry,
   loadLeaderboard,
   loadPlayerName,
@@ -165,9 +164,6 @@ export default function App() {
   const handleSaveName = (name: string) => {
     const saved = savePlayerName(name);
     setPlayerName(saved);
-  };
-  const handleClearLeaderboard = () => {
-    setLeaderboard(clearLeaderboard());
   };
 
   const hudInkClass = hud.isNightUi ? 'text-[#FFF9EE]' : 'text-[#183044]';
@@ -612,7 +608,6 @@ export default function App() {
       {showLeaderboard && (
         <LeaderboardModal
           entries={leaderboard}
-          onClear={handleClearLeaderboard}
           onClose={() => setShowLeaderboard(false)}
         />
       )}
