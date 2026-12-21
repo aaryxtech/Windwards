@@ -9,10 +9,15 @@ import { VoiceMeter, VoiceMeterHandle } from './components/VoiceMeter';
 import { WindwardEngine } from './game/engine';
 import {
   addLeaderboardEntry,
+  getBestLocalPerCategory,
+  getOrCreatePlayerId,
   LeaderboardEntry,
   loadLeaderboard,
   loadPlayerName,
+  renameLocalLeaderboardEntries,
+  renameSharedPlayer,
   savePlayerName,
+  submitSharedScore,
 } from './game/storage';
 import { DifficultyMode, HudSnapshot } from './game/types';
 
@@ -47,8 +52,11 @@ export default function App() {
   const [echoError, setEchoError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [playerId] = useState<string>(() => getOrCreatePlayerId());
   const [playerName, setPlayerName] = useState<string>(() => loadPlayerName());
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(() => loadLeaderboard());
+  const [lastRankNote, setLastRankNote] = useState<string | null>(null);
+  const playerIdRef = useRef<string>(playerId);
   const playerNameRef = useRef<string>(playerName);
   const recordedRunRef = useRef<boolean>(false);
   const prevScoreRef = useRef(0);
@@ -56,6 +64,22 @@ export default function App() {
   useEffect(() => {
     playerNameRef.current = playerName;
   }, [playerName]);
+
+  useEffect(() => {
+    // Sync any existing local best scores once so they appear in shared rankings right away
+    const localBests = getBestLocalPerCategory(playerIdRef.current);
+    const activeName = playerNameRef.current || 'Pilot';
+    for (const item of localBests) {
+      void submitSharedScore({
+        playerId: playerIdRef.current,
+        name: item.name || activeName,
+        score: item.score,
+        coins: item.coins,
+        mode: item.mode,
+        controlMode: item.controlMode,
+      });
+    }
+  }, []);
 
   const handleSplashDone = useCallback(() => {
     engineRef.current?.setSplashActive(false);
@@ -74,16 +98,31 @@ export default function App() {
         prevScoreRef.current = snapshot.score;
         if (snapshot.phase === 'READY' || snapshot.phase === 'PLAYING' || snapshot.phase === 'TITLE') {
           recordedRunRef.current = false;
+          setLastRankNote(null);
         } else if (snapshot.phase === 'GAME_OVER' && snapshot.score > 0 && !recordedRunRef.current) {
           recordedRunRef.current = true;
+          const activeName = playerNameRef.current || 'Pilot';
           const updated = addLeaderboardEntry({
-            name: playerNameRef.current || 'Pilot',
+            playerId: playerIdRef.current,
+            name: activeName,
             score: snapshot.score,
             coins: snapshot.coins,
             mode: snapshot.mode,
             controlMode: snapshot.controlMode,
           });
           setLeaderboard(updated);
+          void submitSharedScore({
+            playerId: playerIdRef.current,
+            name: activeName,
+            score: snapshot.score,
+            coins: snapshot.coins,
+            mode: snapshot.mode,
+            controlMode: snapshot.controlMode,
+          }).then((res) => {
+            if (res && res.overallRank !== null && res.totalPlayers > 0) {
+              setLastRankNote(`Rank #${res.overallRank} of ${res.totalPlayers}`);
+            }
+          });
         }
         setHud(snapshot);
       },
@@ -164,6 +203,11 @@ export default function App() {
   const handleSaveName = (name: string) => {
     const saved = savePlayerName(name);
     setPlayerName(saved);
+    playerNameRef.current = saved;
+    const displayName = saved || 'Pilot';
+    const updated = renameLocalLeaderboardEntries(playerIdRef.current, displayName);
+    setLeaderboard(updated);
+    void renameSharedPlayer(playerIdRef.current, displayName);
   };
 
   const hudInkClass = hud.isNightUi ? 'text-[#FFF9EE]' : 'text-[#183044]';
@@ -590,12 +634,17 @@ export default function App() {
               >
                 Title Screen
               </button>
+              {lastRankNote && (
+                <p className="text-[11px] font-semibold text-[#C95B3C] tabular-nums">
+                  {lastRankNote}
+                </p>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Settings Modal (Profile Name saved in localStorage) */}
+      {/* Settings Modal (Profile Name saved locally & synced to leaderboard) */}
       {showSettings && (
         <SettingsModal
           playerName={playerName}
@@ -604,10 +653,11 @@ export default function App() {
         />
       )}
 
-      {/* Leaderboard Modal (backed by localStorage) */}
+      {/* Shared Highest-Score Leaderboard Modal (no Firebase required) */}
       {showLeaderboard && (
         <LeaderboardModal
-          entries={leaderboard}
+          playerId={playerId}
+          localEntries={leaderboard}
           onClose={() => setShowLeaderboard(false)}
         />
       )}

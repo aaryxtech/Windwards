@@ -89,7 +89,7 @@ export function SettingsModal({ playerName, onSaveName, onClose }: SettingsModal
           </button>
 
           <p className="text-center text-[11px] font-medium text-[#6A7B8B]">
-            Saved locally for your leaderboard scores
+            Shown with your highest score on the leaderboard
           </p>
         </form>
       </div>

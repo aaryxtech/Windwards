@@ -1,15 +1,14 @@
-import { useState } from 'react';
-import { Trophy, X } from 'lucide-react';
-import { LeaderboardEntry } from '../game/storage';
+import { useEffect, useState } from 'react';
+import { Loader2, Trophy, X } from 'lucide-react';
+import {
+  fetchSharedLeaderboard,
+  LeaderboardEntry,
+  LeaderboardFilter,
+  PlayerRankInfo,
+  selectHighestPerPlayer,
+} from '../game/storage';
 
-type FilterMode =
-  | 'all'
-  | 'classic/normal'
-  | 'classic/echo'
-  | 'breeze/normal'
-  | 'breeze/echo';
-
-const FILTER_TABS: { key: FilterMode; label: string }[] = [
+const FILTER_TABS: { key: LeaderboardFilter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'classic/normal', label: 'Classic/Normal' },
   { key: 'classic/echo', label: 'Classic/Echo' },
@@ -18,17 +17,68 @@ const FILTER_TABS: { key: FilterMode; label: string }[] = [
 ];
 
 interface LeaderboardModalProps {
-  entries: LeaderboardEntry[];
+  playerId: string;
+  localEntries: LeaderboardEntry[];
   onClose: () => void;
 }
 
-export function LeaderboardModal({ entries, onClose }: LeaderboardModalProps) {
-  const [filter, setFilter] = useState<FilterMode>('all');
+export function LeaderboardModal({
+  playerId,
+  localEntries,
+  onClose,
+}: LeaderboardModalProps) {
+  const [filter, setFilter] = useState<LeaderboardFilter>('all');
+  const [entries, setEntries] = useState<LeaderboardEntry[]>(() =>
+    selectHighestPerPlayer(localEntries, 'all', playerId)
+  );
+  const [totalPlayers, setTotalPlayers] = useState<number>(0);
+  const [myRank, setMyRank] = useState<PlayerRankInfo | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
 
-  const visible =
-    filter === 'all'
-      ? entries
-      : entries.filter((item) => `${item.mode}/${item.controlMode}` === filter);
+  useEffect(() => {
+    let active = true;
+    const localFallback = selectHighestPerPlayer(localEntries, filter, playerId);
+
+    const load = async () => {
+      setLoading(true);
+      const data = await fetchSharedLeaderboard(filter, playerId);
+      if (!active) return;
+
+      if (data) {
+        setEntries(data.entries);
+        setTotalPlayers(data.totalPlayers);
+        setMyRank(data.myRank);
+      } else {
+        // Offline fallback: still keep ONLY each player's highest score
+        setEntries(localFallback);
+        setTotalPlayers(localFallback.length);
+        const selfIdx = localFallback.findIndex(
+          (item) => !item.playerId || item.playerId === playerId
+        );
+        setMyRank(
+          selfIdx === -1
+            ? null
+            : {
+                rank: selfIdx + 1,
+                totalPlayers: localFallback.length,
+                score: localFallback[selfIdx].score,
+                coins: localFallback[selfIdx].coins,
+                mode: localFallback[selfIdx].mode,
+                controlMode: localFallback[selfIdx].controlMode,
+              }
+        );
+      }
+      setLoading(false);
+    };
+
+    void load();
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [filter, playerId, localEntries]);
 
   return (
     <div
@@ -36,7 +86,7 @@ export function LeaderboardModal({ entries, onClose }: LeaderboardModalProps) {
       onClick={onClose}
     >
       <div
-        className="overlay-enter relative flex max-h-[82dvh] w-full max-w-[400px] flex-col rounded-2xl border border-[#DFD3C0] bg-[#FBF7F0] p-6 shadow-[0_24px_60px_rgba(12,26,40,0.34)]"
+        className="overlay-enter relative flex max-h-[84dvh] w-full max-w-[400px] flex-col rounded-2xl border border-[#DFD3C0] bg-[#FBF7F0] p-6 shadow-[0_24px_60px_rgba(12,26,40,0.34)]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="leaderboard-title"
@@ -87,36 +137,53 @@ export function LeaderboardModal({ entries, onClose }: LeaderboardModalProps) {
           })}
         </div>
 
-        {/* Ranked local records */}
-        <div className="mt-3 min-h-[160px] flex-1 overflow-y-auto pr-0.5">
-          {visible.length === 0 ? (
-            <div className="flex h-[160px] flex-col items-center justify-center text-center">
-              <p className="text-sm font-semibold text-[#5A6C7C]">No flights recorded yet</p>
+        {/* Ranked highest score per player */}
+        <div className="mt-3 min-h-[180px] flex-1 overflow-y-auto pr-0.5">
+          {loading && entries.length === 0 ? (
+            <div className="flex h-[180px] flex-col items-center justify-center gap-2 text-[#6A7B8B]">
+              <Loader2 className="h-5 w-5 animate-spin text-[#C95B3C]" />
+              <p className="text-xs font-semibold">Loading rankings…</p>
+            </div>
+          ) : entries.length === 0 ? (
+            <div className="flex h-[180px] flex-col items-center justify-center text-center">
+              <p className="text-sm font-semibold text-[#5A6C7C]">No flights ranked yet</p>
               <p className="mt-1 text-xs font-medium text-[#80909E]">
-                Finish a run to save your score here
+                Finish a run to show your highest score and rank here
               </p>
             </div>
           ) : (
             <ol className="divide-y divide-[#EDE4D5]">
-              {visible.map((entry, idx) => {
+              {entries.map((entry, idx) => {
+                const rank = entry.rank ?? idx + 1;
+                const isMe = entry.playerId === playerId;
                 const rankColor =
-                  idx === 0
-                    ? 'bg-[#EAB955]/25 text-[#8A5B0A]'
-                    : idx === 1
-                      ? 'bg-[#B9C5D0]/30 text-[#455666]'
-                      : idx === 2
-                        ? 'bg-[#CE885B]/25 text-[#8A441F]'
-                        : 'bg-[#EDE4D5]/70 text-[#5A6C7C]';
+                  rank === 1
+                    ? 'bg-[#EAB955]/28 text-[#8A5B0A]'
+                    : rank === 2
+                      ? 'bg-[#B9C5D0]/34 text-[#455666]'
+                      : rank === 3
+                        ? 'bg-[#CE885B]/26 text-[#8A441F]'
+                        : 'bg-[#EDE4D5]/75 text-[#5A6C7C]';
                 return (
-                  <li key={entry.id} className="flex items-center gap-3 py-2.5">
+                  <li
+                    key={entry.id}
+                    className={`flex items-center gap-3 rounded-lg px-2 py-2.5 ${
+                      isMe ? 'bg-[#C95B3C]/9' : ''
+                    }`}
+                  >
                     <span
                       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums ${rankColor}`}
                     >
-                      {idx + 1}
+                      {rank}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-bold text-[#183044]">
-                        {entry.name}
+                      <div className="flex items-center gap-1.5 truncate text-sm font-bold text-[#183044]">
+                        <span className="truncate">{entry.name}</span>
+                        {isMe && (
+                          <span className="shrink-0 text-[10px] font-bold text-[#C95B3C]">
+                            (You)
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] font-medium capitalize text-[#6A7B8B]">
                         {entry.mode}/{entry.controlMode}
@@ -130,6 +197,26 @@ export function LeaderboardModal({ entries, onClose }: LeaderboardModalProps) {
                 );
               })}
             </ol>
+          )}
+        </div>
+
+        {/* Footer: player's own rank out of all ranked players */}
+        <div className="mt-3 border-t border-[#E5DAC8] pt-3 text-center text-[11px] font-semibold text-[#5A6C7C] tabular-nums">
+          {myRank ? (
+            <span>
+              Your Rank:{' '}
+              <span className="font-bold text-[#183044]">
+                #{myRank.rank}
+              </span>{' '}
+              of {myRank.totalPlayers} · Best{' '}
+              <span className="font-bold text-[#C95B3C]">{myRank.score}</span>
+            </span>
+          ) : (
+            <span>
+              {totalPlayers > 0
+                ? `${totalPlayers} ranked ${totalPlayers === 1 ? 'player' : 'players'} · Play to claim your rank`
+                : 'Best score only · No login required'}
+            </span>
           )}
         </div>
       </div>
